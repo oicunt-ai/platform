@@ -103,7 +103,11 @@ describe('API Gateway - Conversation Management Integration Tests', () => {
           return;
         }
 
-        if (lastPath === '/internal/v1/orchestrator/conversations' && lastMethod === 'GET') {
+        const internalUrl = new URL(lastPath ?? '/', 'http://localhost');
+        if (
+          internalUrl.pathname === '/internal/v1/orchestrator/conversations' &&
+          lastMethod === 'GET'
+        ) {
           respond(res, 200, {
             success: true,
             data: {
@@ -113,6 +117,46 @@ describe('API Gateway - Conversation Management Integration Tests', () => {
               ],
               total: 2,
               hasMore: false,
+              ...(internalUrl.searchParams.has('limit') || internalUrl.searchParams.has('cursor')
+                ? { page: { limit: 20, nextCursor: null } }
+                : {}),
+            },
+          });
+          return;
+        }
+
+        if (internalUrl.pathname.endsWith('/messages') && lastMethod === 'GET') {
+          respond(res, 200, {
+            success: true,
+            data: {
+              messages: [
+                {
+                  id: 'msg_1',
+                  conversationId: 'conv_1',
+                  turnId: 'turn_1',
+                  sequenceNumber: 1,
+                  role: 'assistant',
+                  content: 'hello',
+                  name: 'provider-internal-name',
+                  tokenEstimate: 1,
+                  metadata: {
+                    completionId: 'completion_1',
+                    model: 'oicunt.model.catalog-alpha',
+                    finishReason: 'stop',
+                    provider: 'private-provider',
+                    providerModel: 'private-model-name',
+                    apiKey: 'private-credential',
+                    reasoning: 'hidden reasoning',
+                    usage: { promptTokens: 1 },
+                    latencyMs: 15,
+                    requestId: 'internal-request-id',
+                    tenantId: 'other-tenant',
+                  },
+                  createdAt: '2026-11-28T12:00:00.000Z',
+                },
+              ],
+              hasMore: true,
+              page: { limit: 50, nextBeforeSequence: 1 },
             },
           });
           return;
@@ -224,6 +268,92 @@ describe('API Gateway - Conversation Management Integration Tests', () => {
     expect(conversations[0]?.['pinned']).toBe(true);
     expect(conversations[1]?.['pinned']).toBe(false);
     expect(conversations[0]).not.toHaveProperty('metadata');
+    expect(res.body.data).not.toHaveProperty('page');
+  });
+
+  it('validates and forwards only normalized conversation pagination, preserving additive page metadata', async () => {
+    const cursor = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        kind: 'conversations',
+        updatedAt: '2026-11-28T12:00:00.123456Z',
+        id: 'conv_1',
+      }),
+    ).toString('base64url');
+    const res = await makeRequest(
+      gatewayPort,
+      'GET',
+      `/api/v1/ai/conversations?limit=020&cursor=${cursor}`,
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(res.statusCode).toBe(400);
+
+    const valid = await makeRequest(
+      gatewayPort,
+      'GET',
+      `/api/v1/ai/conversations?cursor=${cursor}&limit=20`,
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(valid.statusCode).toBe(200);
+    expect(lastPath).toBe(`/internal/v1/orchestrator/conversations?limit=20&cursor=${cursor}`);
+    expect(valid.body.data?.['page']).toEqual({ limit: 20, nextCursor: null });
+
+    lastPath = null;
+    const spoof = await makeRequest(
+      gatewayPort,
+      'GET',
+      '/api/v1/ai/conversations?limit=20&userId=someone-else',
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(spoof.statusCode).toBe(400);
+    expect(lastPath).toBeNull();
+  });
+
+  it('forwards latest-message pagination and rejects malformed or excessive query values', async () => {
+    const res = await makeRequest(
+      gatewayPort,
+      'GET',
+      '/api/v1/ai/conversations/conv_1/messages?latest=true&limit=10&beforeSequence=51',
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(res.statusCode).toBe(200);
+    expect(lastPath).toBe(
+      '/internal/v1/orchestrator/conversations/conv_1/messages?latest=true&limit=10&beforeSequence=51',
+    );
+    expect(res.body.data?.['page']).toEqual({ limit: 50, nextBeforeSequence: 1 });
+    const messages = res.body.data?.['messages'] as Array<Record<string, unknown>>;
+    expect(messages[0]?.['metadata']).toEqual({
+      completionId: 'completion_1',
+      model: 'oicunt.model.catalog-alpha',
+      finishReason: 'stop',
+    });
+    expect(messages[0]?.['name']).toBeNull();
+    expect(messages[0]?.['tokenEstimate']).toBe(1);
+
+    lastPath = null;
+    const invalid = await makeRequest(
+      gatewayPort,
+      'GET',
+      '/api/v1/ai/conversations/conv_1/messages?latest=true&limit=1000',
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(invalid.statusCode).toBe(400);
+    expect(lastPath).toBeNull();
+
+    const invalidId = await makeRequest(
+      gatewayPort,
+      'GET',
+      '/api/v1/ai/conversations/conv%2Fother/messages?latest=true',
+      undefined,
+      { Authorization: `Bearer ${token('ai:use')}` },
+    );
+    expect(invalidId.statusCode).toBe(400);
+    expect(lastPath).toBeNull();
   });
 
   it('renames a conversation and forwards only the title', async () => {

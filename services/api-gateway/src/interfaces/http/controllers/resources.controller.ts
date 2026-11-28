@@ -9,6 +9,10 @@ import { ForbiddenError, ValidationError, hasScopeOrPermission } from '../../../
 import type { GatewayRequestContext } from '../middleware.js';
 import { handleHttpError, parseJsonBody } from '../middleware.js';
 import { normalizePublicAiError } from '../public-ai-error.js';
+import {
+  normalizeConversationPagination,
+  normalizeMessagePagination,
+} from '../history-pagination.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -47,9 +51,20 @@ export class ResourcesController {
         if (errors.length > 0) throw new ValidationError(errors.join('; '));
         forwardedBody = this.toInternalConversationPatch(body);
       }
+      let forwardedPath = path;
+      if (method === 'GET') {
+        const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+        const normalized =
+          path === '/internal/v1/orchestrator/conversations'
+            ? normalizeConversationPagination(query)
+            : path.endsWith('/messages')
+              ? normalizeMessagePagination(query)
+              : new URLSearchParams();
+        if (normalized.size > 0) forwardedPath = `${path}?${normalized.toString()}`;
+      }
       const result = await this.orchestrator.forwardResource({
         method,
-        path,
+        path: forwardedPath,
         requestId: context.requestId,
         correlationId: context.correlationId,
         userId: auth.value.userId,
@@ -90,6 +105,7 @@ export class ResourcesController {
             ),
             total: list['total'],
             hasMore: list['hasMore'],
+            ...(list['page'] && typeof list['page'] === 'object' ? { page: list['page'] } : {}),
           },
         };
       }
@@ -103,6 +119,7 @@ export class ResourcesController {
           data: {
             messages: (list['messages'] as unknown[]).map((item) => this.toPublicMessage(item)),
             hasMore: list['hasMore'],
+            ...(list['page'] && typeof list['page'] === 'object' ? { page: list['page'] } : {}),
           },
         };
       }
@@ -166,15 +183,57 @@ export class ResourcesController {
 
   private toPublicMessage(value: unknown): JsonObject {
     const message = this.asObject(value);
+    const role = message['role'];
+    const name =
+      role === 'user' && typeof message['name'] === 'string' && message['name'].length <= 128
+        ? message['name']
+        : null;
+    const tokenEstimate = message['tokenEstimate'];
     return {
       id: message['id'],
       conversationId: message['conversationId'],
       turnId: message['turnId'],
       sequenceNumber: message['sequenceNumber'],
-      role: message['role'],
+      role,
       content: message['content'],
+      name,
+      ...(typeof tokenEstimate === 'number' &&
+      Number.isSafeInteger(tokenEstimate) &&
+      tokenEstimate >= 0 &&
+      tokenEstimate <= 10_000_000
+        ? { tokenEstimate }
+        : {}),
+      metadata: this.toPublicMessageMetadata(message['metadata']),
       createdAt: message['createdAt'],
     };
+  }
+
+  private toPublicMessageMetadata(value: unknown): JsonObject {
+    const metadata = this.asObject(value);
+    const result: JsonObject = {};
+
+    // Completion IDs support history reconciliation; keep only opaque, bounded IDs.
+    if (
+      typeof metadata['completionId'] === 'string' &&
+      /^[A-Za-z0-9._:-]{1,128}$/.test(metadata['completionId'])
+    ) {
+      result['completionId'] = metadata['completionId'];
+    }
+    if (
+      typeof metadata['model'] === 'string' &&
+      /^oicunt\.model\.[A-Za-z0-9._-]{1,128}$/.test(metadata['model'])
+    ) {
+      result['model'] = metadata['model'];
+    }
+    if (
+      typeof metadata['finishReason'] === 'string' &&
+      ['stop', 'length', 'tool_calls', 'content_filter', 'error', 'cancelled'].includes(
+        metadata['finishReason'],
+      )
+    ) {
+      result['finishReason'] = metadata['finishReason'];
+    }
+    return result;
   }
 
   private asObject(value: unknown): JsonObject {

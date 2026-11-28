@@ -7,6 +7,7 @@ import type { CompletionController } from './controllers/completion.controller.j
 import type { ResourcesController } from './controllers/resources.controller.js';
 import { sendLivenessResponse, sendReadinessResponse } from './health.js';
 import { createGatewayRequestContext, handleHttpError } from './middleware.js';
+import { decodeConversationId } from './history-pagination.js';
 
 export interface RouterOptions {
   readonly serviceName: string;
@@ -93,7 +94,7 @@ export function createHttpRouter(options: RouterOptions) {
           req,
           res,
           context,
-          `/internal/v1/orchestrator/conversations/${encodeURIComponent(decodeURIComponent(messagesMatch[1]))}/messages`,
+          `/internal/v1/orchestrator/conversations/${encodeURIComponent(decodeConversationId(messagesMatch[1]))}/messages`,
         );
         return;
       }
@@ -104,7 +105,7 @@ export function createHttpRouter(options: RouterOptions) {
           req,
           res,
           context,
-          `/internal/v1/orchestrator/conversations/${encodeURIComponent(decodeURIComponent(conversationMatch[1]))}`,
+          `/internal/v1/orchestrator/conversations/${encodeURIComponent(decodeConversationId(conversationMatch[1]))}`,
         );
         return;
       }
