@@ -1,5 +1,7 @@
 # OICUNT Identity Service
 
+The Phase 06B.2 Accounts interface is server-rendered HTML with local CSS and a small same-origin script. Sign-in, consent, email help, password reset, invalid authorization, and signed-out pages share a responsive layout. The interface uses system typography and appearance, with visible keyboard focus and live status messages. Only invited accounts can sign in; there is no public registration. Product identity is not inferred from browser query parameters. The OAuth Provider remains responsible for validating authorization requests and redirects. Email help and reset pages are available only when delivery is configured. The public response does not reveal whether an email address exists.
+
 Phase 06B.1 implements the first Identity Service candidate under `services/identity`. One Node process mounts Better Auth core, the official OAuth Provider and JWT plugins, Accounts login and recovery pages, and Platform health endpoints. PostgreSQL owns both framework and OICUNT state, under different schemas and roles. Live PostgreSQL and OIDC behavior are release gates. See [service architecture](../../docs/identity-service.md), [token contract](../../docs/contracts/identity-token-contract.md), and the [Better Auth evidence report](../../docs/decisions/identity-better-auth-proof-of-concept.md).
 
 ## Configuration

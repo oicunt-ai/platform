@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryLogger } from '@oicunt/logging';
+import { accountsPage, accountsScript, accountsStyle } from '../src/accounts.js';
 import { identityMigrationOptions } from '../src/auth.js';
 import { loadIdentityConfig } from '../src/config.js';
 import { createEmailDelivery } from '../src/email.js';
@@ -128,6 +129,27 @@ describe('Entitlement and schema checks', () => {
 });
 
 describe('Identity HTTP boundary', () => {
+  it('renders restrained Accounts pages without trusting browser branding or exposing enrollment', () => {
+    const signIn = accountsPage('/sign-in', true) ?? '';
+    expect(signIn).toContain('autocomplete="username"');
+    expect(signIn).toContain('aria-controls="password"');
+    expect(signIn).toContain('href="/email-help"');
+    expect(signIn).not.toContain('sign-up');
+    expect(signIn).not.toContain('<script>');
+    expect(accountsPage('/sign-in', false)).toContain('Contact the team that invited you');
+    expect(accountsPage('/email-help', false)).toBeUndefined();
+    expect(accountsPage('/reset-password', false)).toBeUndefined();
+    expect(accountsPage('/auth-error', true)).toContain('invalid or has expired');
+    expect(accountsPage('/signed-out', true)).toContain('Signed out');
+    expect(accountsPage('/consent', true)).not.toContain('BILLY');
+    expect(accountsScript).toContain('input.oauth_query = params.toString()');
+    expect(accountsScript).toContain("input.token = params.get('token')");
+    expect(accountsStyle).toContain('prefers-color-scheme:dark');
+    expect(signIn).toContain('aria-label="Appearance"');
+    expect(accountsScript).toContain("localStorage.getItem('oicunt-appearance')");
+    expect(accountsStyle).toContain(':focus-visible');
+  });
+
   it('protects routes, handles readiness and redacts failures', async () => {
     const logger = new MemoryLogger();
     const handle = vi.fn(async (request: Request) => {

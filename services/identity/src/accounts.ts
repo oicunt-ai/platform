@@ -1,23 +1,27 @@
 const pageDefinitions = {
   '/sign-in': {
     title: 'Sign in to OICUNT',
-    form: '<label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button><div id="links"></div>',
+    form: '<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="visibility" aria-controls="password" aria-label="Show password" aria-pressed="false">Show</button></div><button class="primary" type="submit">Sign in</button><div id="links"></div>',
   },
   '/consent': {
-    title: 'Continue to BILLY',
-    form: '<p>Allow BILLY to sign you in with your OICUNT account?</p><button name="accept" value="yes">Continue</button><button name="accept" value="no">Cancel</button>',
+    title: 'Continue with OICUNT',
+    form: '<p>Continue to the application that requested sign-in only if you started this request.</p><button class="primary" name="accept" value="yes">Continue</button><button class="secondary" name="accept" value="no">Cancel</button>',
   },
   '/email-help': {
     title: 'Account email',
-    form: '<label>Email<input name="email" type="email" autocomplete="email" required></label><button name="action" value="verify">Send verification email</button><button name="action" value="reset">Send password reset email</button>',
+    form: '<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required><button class="primary" name="action" value="verify">Send verification email</button><button class="secondary" name="action" value="reset">Reset password</button>',
   },
   '/reset-password': {
     title: 'Reset your password',
-    form: '<label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><button>Reset password</button>',
+    form: '<label for="newPassword">New password</label><div class="password-field"><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><button type="button" class="visibility" aria-controls="newPassword" aria-label="Show password" aria-pressed="false">Show</button></div><p class="hint">Use at least 12 characters.</p><button class="primary">Reset password</button>',
   },
   '/auth-error': {
     title: 'Sign-in could not continue',
-    form: '<p>Return to BILLY and start sign-in again.</p>',
+    form: '<p>This request is invalid or has expired. Return to your application and start sign-in again.</p>',
+  },
+  '/signed-out': {
+    title: 'Signed out',
+    form: '<p>Your OICUNT account session has ended. Return to your application to sign in again.</p>',
   },
 } as const;
 
@@ -25,24 +29,22 @@ export function accountsPage(path: string, emailEnabled: boolean): string | unde
   if (!Object.hasOwn(pageDefinitions, path)) return;
   if (!emailEnabled && (path === '/email-help' || path === '/reset-password')) return;
   const { title, form } = pageDefinitions[path as keyof typeof pageDefinitions];
-  const links = emailEnabled ? '<a href="/email-help">Verify email or reset password</a>' : '';
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title><link rel="stylesheet" href="/accounts.css"><script src="/accounts.js" defer></script>
-<main><p class="brand">OICUNT Accounts</p><h1>${title}</h1>
-<form method="post">${form.replace('<div id="links"></div>', links)}</form>
-<p id="result" role="status" aria-live="polite"></p></main></html>`;
+  const links = emailEnabled
+    ? '<a href="/email-help">Verify email or reset password</a>'
+    : '<p class="hint">Need account help? Contact the team that invited you.</p>';
+  const content =
+    path === '/auth-error' || path === '/signed-out'
+      ? form
+      : `<form method="post">${form.replace('<div id="links"></div>', links)}</form>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · OICUNT Accounts</title><link rel="stylesheet" href="/accounts.css"><script src="/accounts.js" defer></script></head><body>
+<main><header class="brand"><span class="mark" aria-hidden="true">OI</span> OICUNT <span class="muted">Accounts</span><select id="appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></header><section><h1>${title}</h1>${content}<p id="result" role="status" aria-live="polite" aria-atomic="true"></p></section><footer>One account across OICUNT applications</footer></main></body></html>`;
 }
 
 export const accountsStyle = `
-:root{color-scheme:light dark;font:1rem system-ui,sans-serif}
-body{margin:0;padding:2rem;background:Canvas;color:CanvasText}
-main{width:min(100%,34rem);margin:10vh auto}
-h1{font-size:clamp(1.85rem,5vw,2.75rem);line-height:1.15}
-.brand{font-weight:700}
-form,label{display:grid;gap:.75rem}
-input,button{font:inherit;padding:.7rem;border:1px solid currentColor;border-radius:.35rem}
-a{color:LinkText}
-:focus-visible{outline:3px solid Highlight;outline-offset:4px}
+:root{color-scheme:light;--paper:#fafaf9;--ink:#171719;--muted:#62646a;--line:#d4d5d7;--field:#fff;--action:#171719;--action-ink:#fff;--focus:#355ca8;font:1rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--paper:#141416;--ink:#f4f4f2;--muted:#b3b5ba;--line:#55565c;--field:#202124;--action:#f4f4f2;--action-ink:#171719;--focus:#9cbcff}}:root[data-theme=dark]{color-scheme:dark;--paper:#141416;--ink:#f4f4f2;--muted:#b3b5ba;--line:#55565c;--field:#202124;--action:#f4f4f2;--action-ink:#171719;--focus:#9cbcff}
+.brand select{margin-left:auto;max-width:5.5rem;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:.4rem;padding:.3rem;font:inherit;font-weight:400}@media(max-width:390px){.brand{flex-wrap:wrap}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink)}main{width:min(30rem,calc(100% - 2rem));min-height:100svh;margin:auto;display:flex;flex-direction:column}.brand{display:flex;align-items:center;gap:.5rem;padding-top:clamp(2rem,7vh,5rem);font-size:.85rem;font-weight:700;letter-spacing:.02em}.mark{display:grid;place-items:center;width:2rem;height:2rem;margin-right:.2rem;border-radius:.45rem;background:var(--ink);color:var(--paper);font-size:.7rem}.muted,.hint,footer{color:var(--muted)}section{padding:clamp(3rem,9vh,6rem) 0}h1{font-size:clamp(1.85rem,6vw,2.4rem);line-height:1.15;letter-spacing:-.035em;margin:0 0 1.5rem}form{display:grid;gap:.7rem}label{font-size:.9rem;font-weight:600}input,button{font:inherit;min-height:2.9rem;border-radius:.5rem}input{width:100%;padding:.65rem .8rem;background:var(--field);color:var(--ink);border:1px solid var(--line)}input[aria-invalid=true]{border-color:#b64242}.password-field{position:relative}.password-field input{padding-right:5rem}.visibility{position:absolute;right:.3rem;top:.3rem;min-height:2.3rem;padding:0 .6rem;background:none;color:var(--ink);border:0;font-size:.85rem;cursor:pointer}button{padding:.65rem 1rem;font-weight:600;cursor:pointer}.primary{margin-top:.7rem;background:var(--action);color:var(--action-ink);border:1px solid var(--action)}.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.65;cursor:wait}a{color:var(--ink);text-underline-offset:.2em}#links{margin-top:1rem;font-size:.9rem}.hint{font-size:.85rem}.result{min-height:1.5rem;margin:1.2rem 0;font-size:.9rem}.result[data-error=true]{color:#a43535}footer{margin-top:auto;border-top:1px solid var(--line);padding:1.5rem 0;font-size:.8rem}:focus-visible{outline:3px solid var(--focus);outline-offset:3px}@media(max-width:390px){section{padding-top:3rem}}@media(prefers-reduced-motion:no-preference){button{transition:opacity .15s ease}}
 `;
 
 // The provider owns authorization, redirects and signed query validation. This
@@ -51,10 +53,26 @@ export const accountsScript = `
 const form = document.querySelector('form');
 const result = document.querySelector('#result');
 const path = location.pathname;
+const params = new URLSearchParams(location.search);
+const appearance = document.querySelector('#appearance');
+try { const saved = localStorage.getItem('oicunt-appearance'); if (saved === 'light' || saved === 'dark') { appearance.value = saved; document.documentElement.dataset.theme = saved; } } catch {}
+appearance.addEventListener('change', () => { const value = appearance.value; if (value === 'light' || value === 'dark') document.documentElement.dataset.theme = value; else delete document.documentElement.dataset.theme; try { if (value === 'system') localStorage.removeItem('oicunt-appearance'); else localStorage.setItem('oicunt-appearance', value); } catch {} });
+const report = (message, error = false) => { result.textContent = message; result.dataset.error = String(error); };
+document.querySelectorAll('.visibility').forEach((button) => button.addEventListener('click', () => {
+  const input = document.getElementById(button.getAttribute('aria-controls'));
+  const visible = input.type === 'password';
+  input.type = visible ? 'text' : 'password';
+  button.textContent = visible ? 'Hide' : 'Show';
+  button.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+  button.setAttribute('aria-pressed', String(visible));
+}));
+if (path === '/sign-in' && params.has('error')) report('This sign-in request is invalid or has expired. Start again from your application.', true);
+if (path === '/reset-password' && !params.get('token')) { form.hidden = true; report('This reset link is invalid or has expired. Request a new email.', true); }
+if (form) {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!form.reportValidity()) { report('Check your entries and try again.', true); return; }
   const input = Object.fromEntries(new FormData(form));
-  const params = new URLSearchParams(location.search);
   let endpoint;
   switch (path) {
     case '/sign-in':
@@ -78,6 +96,10 @@ form.addEventListener('submit', async (event) => {
     default:
       return;
   }
+  const submitter = event.submitter;
+  if (submitter) submitter.disabled = true;
+  form.setAttribute('aria-busy', 'true');
+  report('Working…');
   try {
     const response = await fetch('/api/auth' + endpoint, {
       method: 'POST', redirect: 'error',
@@ -86,7 +108,7 @@ form.addEventListener('submit', async (event) => {
     });
     const data = await response.json();
     if (path === '/email-help') {
-      result.textContent = 'If the account is eligible, you will receive an email.';
+      report('If the account is eligible, you will receive an email.');
       return;
     }
     if (!response.ok) throw new Error('Request failed');
@@ -96,10 +118,14 @@ form.addEventListener('submit', async (event) => {
       location.assign(target.href);
     } else {
       form.reset();
-      result.textContent = path === '/reset-password' ? 'Password reset. Return to BILLY to sign in.' : 'Signed in. Return to BILLY to continue.';
+      report(path === '/reset-password' ? 'Password reset. Return to your application to sign in.' : 'Signed in. Return to your application to continue.');
     }
   } catch {
-    result.textContent = path === '/email-help' ? 'If the account is eligible, you will receive an email.' : 'Could not complete the request. Check your details or start again from BILLY.';
+    report(path === '/email-help' ? 'If the account is eligible, you will receive an email.' : 'Could not complete the request. Check your details or start again from your application.', true);
+  } finally {
+    if (submitter) submitter.disabled = false;
+    form.removeAttribute('aria-busy');
   }
 });
+}
 `;

@@ -105,6 +105,8 @@ For a low-traffic pilot, budget one Node app process on an existing host with sp
 
 ## 7. Accounts experience and initial release
 
+**Phase 06B.2 implementation.** Identity serves lightweight, responsive Accounts pages with system light/dark appearance, password visibility, validation and accessible status messages. The UI is deliberately product-neutral until registered-client context can be verified on the server; browser-supplied product names are not displayed. The existing Better Auth authorization continuation remains authoritative. Verification and password recovery controls require configured email delivery, and public registration remains disabled. Desktop and mobile browser inspection is still an acceptance check.
+
 Ship invite-only provisioning, verified email/password authentication, recovery, secure BILLY sign-in, account display, personal tenancy, restricted AI access, local and central sign-out, and cross-account isolation. Render accessible product-aware Accounts pages in Light and Dark appearances. Apply neutral responses, short single-use invitation and recovery links, untrusted origin rejection and distributed rate limits. Public email verification and recovery require a verified sending identity, authenticated DNS, rate and bounce monitoring, secure delivery credentials and a production-capable sender. Evaluate deliverability before launch. Google remains deferred pending explicit linking and enrollment. Enterprise SSO, organizations, advanced RBAC, developer API keys and administration dashboards stay deferred. [Email/password](https://better-auth.com/docs/authentication/email-password) · [Email requirements](https://docs.aws.amazon.com/ses/latest/dg/getting-started-sending.html).
 
 ## 8. Threat model
