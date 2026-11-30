@@ -9,6 +9,18 @@
 import { describe, expect, it } from 'vitest';
 import { loadServiceConfig, parseExplicitSwitch } from '../../src/config.js';
 
+const identityProfile = {
+  authProfile: 'identity',
+  identityAuth: {
+    issuer: 'https://auth.example.test/api/auth',
+    jwksUri: 'https://auth.example.test/api/auth/jwks',
+    resource: 'https://gateway.example.test',
+    userInfoAudience: 'https://auth.example.test/api/auth/oauth2/userinfo',
+    clientId: 'billy-client',
+    deniedKids: [],
+  },
+} as const;
+
 describe('usage admission activation', () => {
   it('parses explicit switches strictly', () => {
     expect(parseExplicitSwitch(undefined, 'FLAG')).toBeUndefined();
@@ -23,7 +35,9 @@ describe('usage admission activation', () => {
 
   it('defaults to disabled outside production', () => {
     for (const environment of ['development', 'staging', 'test'] as const) {
-      expect(loadServiceConfig({ environment }).enableUsageAdmission).toBe(false);
+      expect(loadServiceConfig({ environment, ...identityProfile }).enableUsageAdmission).toBe(
+        false,
+      );
     }
   });
 
@@ -36,9 +50,7 @@ describe('usage admission activation', () => {
   it('honors explicit false in production (genuinely disabled)', () => {
     const config = loadServiceConfig({
       environment: 'production',
-      jwksUri: 'https://auth.oicunt.internal/.well-known/jwks.json',
-      jwtIssuer: 'https://auth.oicunt.internal',
-      jwtAudience: 'oicunt-platform',
+      ...identityProfile,
       orchestratorInternalSecret: 'orchestrator-secret',
       usageInternalSecret: 'usage-secret',
       orchestratorBaseUrl: 'http://127.0.0.1:3003',
@@ -51,9 +63,7 @@ describe('usage admission activation', () => {
   it('honors explicit true in production once dependencies validate', () => {
     const config = loadServiceConfig({
       environment: 'production',
-      jwksUri: 'https://auth.oicunt.internal/.well-known/jwks.json',
-      jwtIssuer: 'https://auth.oicunt.internal',
-      jwtAudience: 'oicunt-platform',
+      ...identityProfile,
       orchestratorInternalSecret: 'orchestrator-secret',
       usageInternalSecret: 'usage-secret',
       orchestratorBaseUrl: 'http://127.0.0.1:3003',

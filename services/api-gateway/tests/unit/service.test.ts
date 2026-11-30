@@ -90,14 +90,14 @@ describe('Gateway Service - Unit Tests', () => {
         serviceName: 'custom-api-gateway',
         port: 8080,
         shutdownTimeoutMs: 12000,
-        environment: 'staging',
+        environment: 'test',
         orchestratorBaseUrl: 'http://orchestrator.internal:3001',
       });
 
       expect(config.serviceName).toBe('custom-api-gateway');
       expect(config.port).toBe(8080);
       expect(config.shutdownTimeoutMs).toBe(12000);
-      expect(config.environment).toBe('staging');
+      expect(config.environment).toBe('test');
       expect(config.orchestratorBaseUrl).toBe('http://orchestrator.internal:3001');
     });
   });

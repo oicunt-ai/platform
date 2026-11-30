@@ -2,10 +2,18 @@ import {
   type BaseServiceConfig,
   type Environment,
   createBaseConfig,
+  isEnvironment,
   resolveEnvironment,
 } from '@oicunt/config';
+import {
+  validKid,
+  type IdentityTokenProfile,
+} from './infrastructure/jwt/identity-access-token-verifier.js';
 
 export interface GatewayConfig extends BaseServiceConfig {
+  readonly authProfile: 'development' | 'identity';
+  readonly identityAuth?: IdentityTokenProfile | undefined;
+  readonly allowIdentityLoopbackHttp?: boolean | undefined;
   readonly shutdownTimeoutMs: number;
   readonly enableMetrics: boolean;
   readonly logLevel: string;
@@ -69,6 +77,14 @@ function resolveUsageAdmission(
 }
 
 export function loadServiceConfig(overrides?: Partial<GatewayConfig>): GatewayConfig {
+  const configuredEnvironment = process.env['NODE_ENV']?.trim().toLowerCase();
+  if (
+    !overrides?.environment &&
+    configuredEnvironment !== undefined &&
+    !isEnvironment(configuredEnvironment)
+  ) {
+    throw new Error('Invalid API Gateway environment');
+  }
   const env: Environment = overrides?.environment ?? resolveEnvironment(process.env['NODE_ENV']);
   const port = overrides?.port ?? Number.parseInt(process.env['PORT'] ?? '3000', 10);
   const host = overrides?.host ?? process.env['HOST'] ?? '0.0.0.0';
@@ -112,6 +128,26 @@ export function loadServiceConfig(overrides?: Partial<GatewayConfig>): GatewayCo
 
   const config: GatewayConfig = {
     ...base,
+    authProfile: (overrides?.authProfile ??
+      process.env['GATEWAY_AUTH_PROFILE'] ??
+      (env === 'production' || env === 'staging'
+        ? ''
+        : 'development')) as GatewayConfig['authProfile'],
+    allowIdentityLoopbackHttp:
+      overrides?.allowIdentityLoopbackHttp ??
+      parseExplicitSwitch(
+        process.env['GATEWAY_IDENTITY_ALLOW_LOOPBACK_HTTP'],
+        'GATEWAY_IDENTITY_ALLOW_LOOPBACK_HTTP',
+      ),
+    identityAuth: overrides?.identityAuth ?? {
+      issuer: process.env['GATEWAY_IDENTITY_ISSUER'] ?? '',
+      jwksUri: process.env['GATEWAY_IDENTITY_JWKS_URI'] ?? '',
+      resource: process.env['GATEWAY_IDENTITY_RESOURCE'] ?? '',
+      userInfoAudience: process.env['GATEWAY_IDENTITY_USERINFO_AUDIENCE'] ?? '',
+      clientId: process.env['GATEWAY_IDENTITY_BILLY_CLIENT_ID'] ?? '',
+      deniedKids:
+        process.env['GATEWAY_IDENTITY_DENIED_KIDS']?.split(',').map((value) => value.trim()) ?? [],
+    },
     shutdownTimeoutMs: Number.isNaN(shutdownTimeoutMs) ? 5000 : shutdownTimeoutMs,
     enableMetrics,
     logLevel,
@@ -130,12 +166,10 @@ export function loadServiceConfig(overrides?: Partial<GatewayConfig>): GatewayCo
       process.env['ENABLE_USAGE_ADMISSION'],
     ),
   };
+  validateAuthenticationConfig(config);
 
   if (env === 'production') {
     const missing = [
-      ['JWKS_URI', config.jwksUri],
-      ['JWT_ISSUER', config.jwtIssuer],
-      ['JWT_AUDIENCE', config.jwtAudience],
       ['AI_ORCHESTRATOR_INTERNAL_TOKEN', config.orchestratorInternalSecret],
       ['PLATFORM_USAGE_INTERNAL_TOKEN', config.usageInternalSecret],
       ['ORCHESTRATOR_BASE_URL', config.orchestratorBaseUrl],
@@ -150,4 +184,57 @@ export function loadServiceConfig(overrides?: Partial<GatewayConfig>): GatewayCo
   }
 
   return config;
+}
+
+export function validateAuthenticationConfig(
+  config: GatewayConfig,
+): IdentityTokenProfile | undefined {
+  if (!isEnvironment(config.environment)) throw new Error('Invalid API Gateway environment');
+  const deployed = config.environment === 'production' || config.environment === 'staging';
+  if (config.authProfile === 'development' && !deployed) return;
+  if (config.authProfile !== 'identity') {
+    throw new Error('GATEWAY_AUTH_PROFILE must select identity in staging and production');
+  }
+  const profile = config.identityAuth;
+  if (
+    !profile ||
+    !/^[A-Za-z0-9_-]{8,128}$/.test(profile.clientId) ||
+    profile.deniedKids.length > 128 ||
+    !profile.deniedKids.every(validKid) ||
+    (deployed && config.allowIdentityLoopbackHttp)
+  ) {
+    throw new Error('Invalid Gateway Identity authentication configuration');
+  }
+  for (const [name, value] of [
+    ['GATEWAY_IDENTITY_ISSUER', profile.issuer],
+    ['GATEWAY_IDENTITY_JWKS_URI', profile.jwksUri],
+    ['GATEWAY_IDENTITY_RESOURCE', profile.resource],
+    ['GATEWAY_IDENTITY_USERINFO_AUDIENCE', profile.userInfoAudience],
+  ] as const) {
+    const url = URL.canParse(value) ? new URL(value) : undefined;
+    if (
+      !url ||
+      value.trim() !== value ||
+      /[?#\\]/.test(value) ||
+      url.username ||
+      url.password ||
+      (url.href !== value && url.origin !== value) ||
+      (url.protocol !== 'https:' &&
+        !(
+          config.allowIdentityLoopbackHttp &&
+          !deployed &&
+          url.protocol === 'http:' &&
+          ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
+        ))
+    ) {
+      throw new Error(`Invalid Gateway Identity configuration: ${name}`);
+    }
+  }
+  if (
+    profile.userInfoAudience !== profile.issuer + '/oauth2/userinfo' ||
+    profile.resource === profile.userInfoAudience
+  ) {
+    throw new Error('Invalid Gateway Identity audience configuration');
+  }
+  return profile;
 }

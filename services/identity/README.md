@@ -83,8 +83,8 @@ try {
 - Framework endpoints are under `/api/auth`. The allowlist includes sign-in, sign-out, selected profile and email flows, OAuth authorize/token/UserInfo/introspection/revocation/end-session, and JWKS. OIDC metadata is at `/api/auth/.well-known/openid-configuration` and RFC 8414 metadata is at `/.well-known/oauth-authorization-server/api/auth`.
 - Private administration stays in the CLI. No public account sign-up, dynamic registration, generic session JWT issuance, offline refresh, social provider or client-credentials grants. BILLY registration requires confidential authentication, S256, the exact callback, and the single Gateway resource. Consent is preapproved for this first-party client.
 - Account creation reserves a personal tenant before framework enrollment. Retry uses the same protected unique enrollment reference and converges on the same account and tenant. A pending, unverified, suspended or unentitled account cannot receive a usable AI token. Ordinary profile updates never write authorization state.
-- Authenticated introspection applies the framework's JWT and central session check, then independently checks live OICUNT policy. It returns inactive once suspension or withdrawal commits, including while framework session cleanup is pending. Runtime verification of this behavior is required. BILLY's durable local session and stream checks are Phase 06D. A stolen previously issued JWT can remain valid to an offline Gateway verifier through expiry plus the proposed 15-second tolerance, at most 315 seconds after issuance.
-- Configured signing is RS256, with encrypted persisted private keys and a published JWKS. Practice overlap, retirement and incident response before deploying. The current Gateway verifier needs its separate Phase 06C production profile.
+- Authenticated introspection applies the framework's JWT and central session check, then independently checks live OICUNT policy. It returns inactive once suspension or withdrawal commits, including while framework session cleanup is pending. Phase 06B.1 verified this behavior against disposable PostgreSQL. BILLY's durable local session and stream checks are Phase 06D. A stolen previously issued JWT can remain valid to an offline Gateway verifier through expiry plus the proposed 15-second tolerance, at most 315 seconds after issuance.
+- Configured signing is RS256, with encrypted persisted private keys and a published JWKS. Practice overlap, retirement and incident response before deploying. See the [Phase 06C Gateway profile and verification status](../../docs/gateway-authentication.md).
 - Liveness is process-only. Readiness checks database connectivity, required tables and schema revisions. Signing keys are created lazily by the provider. HTTP applies exact origin checks to browser POSTs, an endpoint allowlist, deadlines and a 16 KiB body limit. The process closes the listener and drains pools on shutdown.
 
 ## Validation and authorized runtime test
@@ -129,6 +129,15 @@ pnpm.cmd --filter @oicunt/service-identity test:postgres
 Remove-Item Env:IDENTITY_TEST_ROTATION, Env:IDENTITY_RUN_PG_TESTS
 ```
 
+To include the Phase 06C Gateway verifier in the normal profile, build the workspace and set `IDENTITY_TEST_GATEWAY=1`. The harness starts the built Gateway on an ephemeral port with the Identity profile, a mock Orchestrator and Usage disabled, then sends both real access tokens through Gateway context and protected resources:
+
+```powershell
+pnpm.cmd build
+$env:IDENTITY_TEST_GATEWAY = '1'
+pnpm.cmd --filter @oicunt/service-identity test:postgres
+Remove-Item Env:IDENTITY_TEST_GATEWAY
+```
+
 ### Recorded runtime evidence (2026-11-30)
 
 Two isolated profiles ran against disposable PostgreSQL 16.16 databases on a random loopback port. Each database had empty `identity_auth` and `identity_policy` schemas owned by separate login roles. The runs used only synthetic loopback origins and generated credentials.
@@ -138,5 +147,6 @@ Two isolated profiles ran against disposable PostgreSQL 16.16 databases on a ran
 - `PASS OAuth rejection cases, account isolation, logout, withdrawal and suspension`
 - `PASS PostgreSQL persistence, code expiry and central session expiry`
 - Rotation profile: `PASS new signing key, overlap, and old-key retirement`
+- Gateway profile: `PASS real Identity tokens through Gateway context and resources with signed mock downstream context`
 
-Readiness completed in 60-102 ms. Combined service and test process samples ranged from 99 to 128 MiB RSS and 30 to 43 MiB heap; these are not production capacity measurements. Close the test process, remove the test opt-in variables and have the authorized database administrator remove only these named test databases and roles. The disposable container, both databases, the test roles and the temporary credentials were removed after this run.
+Readiness completed in 60-117 ms. Combined service and test process samples ranged from 99 to 128 MiB RSS and 30 to 44 MiB heap; these are not production capacity measurements. Close the test process, remove the test opt-in variables and have the authorized database administrator remove only these named test databases and roles. The disposable container, both databases, the test roles and the temporary credentials were removed after this run.

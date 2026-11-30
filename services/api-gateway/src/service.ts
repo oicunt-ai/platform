@@ -11,7 +11,8 @@ import {
   type OrchestratorClientPort,
   type UsageAdmissionPort,
 } from './application/index.js';
-import { loadServiceConfig, type GatewayConfig } from './config.js';
+import { loadServiceConfig, validateAuthenticationConfig, type GatewayConfig } from './config.js';
+import { IdentityAccessTokenVerifier } from './infrastructure/jwt/identity-access-token-verifier.js';
 import {
   JwksTokenVerifier,
   HttpOrchestratorClient,
@@ -48,14 +49,16 @@ export class GatewayServiceInstance {
     this.logger = dependencies.logger ?? new MemoryLogger({ service: this.config.serviceName });
     this.tracer = dependencies.tracer ?? new NoopTracer();
 
-    this.tokenVerifier =
-      dependencies.tokenVerifier ??
-      new JwksTokenVerifier({
-        jwksUri: this.config.jwksUri,
-        issuer: this.config.jwtIssuer,
-        audience: this.config.jwtAudience,
-        clockSkewSeconds: this.config.clockSkewSeconds,
-      });
+    const identityProfile = validateAuthenticationConfig(this.config);
+    this.tokenVerifier = identityProfile
+      ? new IdentityAccessTokenVerifier(identityProfile)
+      : (dependencies.tokenVerifier ??
+        new JwksTokenVerifier({
+          jwksUri: this.config.jwksUri,
+          issuer: this.config.jwtIssuer,
+          audience: this.config.jwtAudience,
+          clockSkewSeconds: this.config.clockSkewSeconds,
+        }));
 
     this.orchestratorClient =
       dependencies.orchestratorClient ??

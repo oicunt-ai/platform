@@ -30,12 +30,8 @@ export class AuthenticateTokenUseCase {
     try {
       const identity = await this.tokenVerifier.verifyToken(token);
       return ok(identity);
-    } catch (error) {
-      if (error instanceof AuthenticationError) {
-        return err(error);
-      }
-      const message = error instanceof Error ? error.message : 'Token verification failed';
-      return err(new AuthenticationError(`Token verification failed: ${message}`));
+    } catch {
+      return err(new AuthenticationError('Invalid access token'));
     }
   }
 }

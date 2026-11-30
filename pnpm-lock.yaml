@@ -221,6 +221,9 @@ importers:
       '@oicunt/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      jose:
+        specifier: 6.2.18
+        version: 6.2.18
 
   services/identity:
     dependencies:

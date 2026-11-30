@@ -155,7 +155,7 @@ describe('API Gateway - Identity Context Integration Tests', () => {
     expect(response.statusCode).toBe(401);
     expect(response.body.success).toBe(false);
     expect(response.body.error?.code).toBe('UNAUTHORIZED');
-    expect(response.body.error?.message).toMatch(/expired/i);
+    expect(response.body.error?.message).toBe('Invalid access token');
   });
 
   it('authenticates valid RS256 token, establishes authoritative identity context, and strips spoofed headers', async () => {

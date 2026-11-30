@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadIdentityConfig } from '../dist/config.js';
@@ -18,6 +18,118 @@ function check(condition, description) {
 
 function fixturePassword() {
   return randomUUID() + randomUUID();
+}
+
+async function verifyGateway(config, jose, accounts) {
+  const { GatewayServiceInstance, loadServiceConfig } =
+    await import('../../api-gateway/dist/index.js');
+  let refusedDevelopment = false;
+  try {
+    loadServiceConfig({
+      environment: 'production',
+      authProfile: 'development',
+      enableUsageAdmission: false,
+    });
+  } catch {
+    refusedDevelopment = true;
+  }
+  check(refusedDevelopment, 'Production Gateway accepted the development authentication profile');
+  const secret = fixturePassword();
+  const calls = [];
+  const downstream = createServer((req, res) => {
+    calls.push({ path: req.url, headers: req.headers });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, data: { conversations: [] } }));
+  });
+  let gateway;
+  try {
+    downstream.listen(0, '127.0.0.1');
+    await once(downstream, 'listening');
+    gateway = new GatewayServiceInstance({
+      config: loadServiceConfig({
+        environment: 'test',
+        host: '127.0.0.1',
+        port: 0,
+        authProfile: 'identity',
+        identityAuth: {
+          issuer: config.issuer,
+          jwksUri: config.issuer + '/jwks',
+          resource: config.gatewayResource,
+          userInfoAudience: config.issuer + '/oauth2/userinfo',
+          clientId: config.clientId,
+          deniedKids: [],
+        },
+        allowIdentityLoopbackHttp: true,
+        orchestratorBaseUrl: 'http://127.0.0.1:' + downstream.address().port,
+        orchestratorInternalSecret: secret,
+        enableUsageAdmission: false,
+      }),
+    });
+    const base = 'http://127.0.0.1:' + (await gateway.start());
+    const get = (path, token) =>
+      fetch(base + path, {
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'X-User-ID': 'spoofed',
+          'X-Tenant-ID': 'spoofed',
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+    const resource = '/api/v1/ai/conversations?limit=2';
+    for (const [tokens, account] of accounts) {
+      const result = await get('/api/v1/context', tokens.access_token);
+      check(result.ok, 'Gateway context rejected an Identity access token');
+      const { data } = await result.json();
+      check(
+        data.userId === account.accountId &&
+          data.tenantId === account.tenantId &&
+          data.permissions.join(',') === 'ai:use' &&
+          !data.roles.length &&
+          !data.scopes.length,
+        'Gateway context did not map the Identity access token',
+      );
+      check((await get(resource, tokens.id_token)).status === 401, 'Gateway accepted an ID token');
+      const [headerPart, payloadPart, signaturePart] = tokens.access_token.split('.');
+      const tampered = `${headerPart}.${payloadPart}.${signaturePart[0] === 'A' ? 'B' : 'A'}${signaturePart.slice(1)}`;
+      check((await get(resource, tampered)).status === 401, 'Gateway accepted a tampered token');
+      check(
+        (await get(resource, 'opaque-token')).status === 401,
+        'Gateway accepted an opaque token',
+      );
+      check((await get(resource, tokens.access_token)).ok, 'Gateway resource request failed');
+      const forwarded = calls.at(-1);
+      const signed = forwarded.headers.authorization?.slice(7);
+      check(signed && signed !== tokens.access_token, 'Missing separate internal JWT');
+      const { payload } = await jose.jwtVerify(signed, new TextEncoder().encode(secret), {
+        algorithms: ['HS256'],
+        issuer: 'api-gateway',
+        audience: 'ai-orchestrator',
+      });
+      check(
+        forwarded.path === '/internal/v1/orchestrator/conversations?limit=2' &&
+          payload.userId === account.accountId &&
+          payload.tenantId === account.tenantId &&
+          forwarded.headers['x-user-id'] === account.accountId &&
+          forwarded.headers['x-tenant-id'] === account.tenantId,
+        'Gateway downstream context or pagination mismatch',
+      );
+    }
+    check(calls.length === accounts.length, 'Rejected requests reached the mock downstream');
+    console.log(
+      'PASS real Identity tokens through Gateway context and resources with signed mock downstream context',
+    );
+  } finally {
+    try {
+      await gateway?.stop();
+    } finally {
+      if (downstream.listening) {
+        const closed = once(downstream, 'close');
+        downstream.close();
+        downstream.closeAllConnections();
+        await closed;
+      }
+    }
+  }
 }
 
 function snapshot(label) {
@@ -509,6 +621,13 @@ async function main() {
     const loginB = await begin(b);
     const tokensB = await exchange(loginB);
     await access(tokensB.access_token, userB);
+    if (process.env.IDENTITY_TEST_GATEWAY === '1') {
+      step = 'real Identity access tokens through Gateway';
+      await verifyGateway(config, jose, [
+        [tokensA, userA],
+        [tokensB, userB],
+      ]);
+    }
 
     step = 'RP-initiated logout, policy withdrawal and suspension';
     const logoutState = rp.randomState();

@@ -22,7 +22,8 @@
     "@oicunt/contracts": "workspace:*",
     "@oicunt/events": "workspace:*",
     "@oicunt/logging": "workspace:*",
-    "@oicunt/observability": "workspace:*"
+    "@oicunt/observability": "workspace:*",
+    "jose": "6.2.18"
   },
   "description": "OICUNT platform api-gateway microservice"
 }
