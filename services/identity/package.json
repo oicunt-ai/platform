@@ -1,0 +1,31 @@
+{
+  "name": "@oicunt/service-identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "type-check": "tsc -b --noEmit"
+  },
+  "description": "OICUNT platform identity & authentication microservice",
+  "dependencies": {
+    "@better-auth/oauth-provider": "1.7.29",
+    "@oicunt/config": "workspace:*",
+    "@oicunt/logging": "workspace:*",
+    "@oicunt/observability": "workspace:*",
+    "better-auth": "1.7.29"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "typescript": "~5.7.3"
+  }
+}

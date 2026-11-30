@@ -9,6 +9,7 @@
     { "path": "./packages/observability" },
     { "path": "./templates/service" },
     { "path": "./services/api-gateway" },
+    { "path": "./services/identity" },
     { "path": "./services/usage" }
   ]
 }
