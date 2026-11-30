@@ -1,0 +1,242 @@
+import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import pg from 'pg';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryLogger } from '@oicunt/logging';
+import { identityMigrationOptions } from '../src/auth.js';
+import { loadIdentityConfig } from '../src/config.js';
+import { createEmailDelivery } from '../src/email.js';
+import { createIdentityHttp } from '../src/http.js';
+import { isLiveIntrospection, mapEntitlement } from '../src/policy.js';
+import { checkSchemas, FRAMEWORK_REVISION, POLICY_REVISION } from '../src/schema.js';
+
+const env = {
+  NODE_ENV: 'test',
+  IDENTITY_DB_URL: 'postgresql://test_auth:fixture@127.0.0.1/oicunt_identity_test_unit',
+  IDENTITY_POLICY_DB_URL: 'postgresql://test_policy:fixture@127.0.0.1/oicunt_identity_test_unit',
+  IDENTITY_SECRET: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
+  IDENTITY_GATEWAY_RESOURCE: 'https://gateway.example.test',
+  IDENTITY_BILLY_CLIENT_ID: 'billy-test-client',
+  IDENTITY_BILLY_REDIRECT_URI: 'http://127.0.0.1:8092/callback',
+  IDENTITY_BILLY_LOGOUT_URI: 'http://127.0.0.1:8092/signed-out',
+};
+const config = loadIdentityConfig(env);
+const tenant = '6b7709ca-800f-4bcc-97bc-a21445b09643';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Identity configuration', () => {
+  it('defaults to a loopback listener and a canonical issuer', () => {
+    expect(config.host).toBe('127.0.0.1');
+    expect(config.port).toBe(8091);
+    expect(config.issuer).toBe('http://127.0.0.1:8091/api/auth');
+    expect(config.tokenSeconds).toBe(300);
+  });
+
+  it.each([
+    ['IDENTITY_DB_URL', 'postgresql://role:password@127.0.0.1/application'],
+    ['IDENTITY_SECRET', 'private-value'],
+    ['IDENTITY_PORT', '8091invalid'],
+    ['IDENTITY_TOKEN_SECONDS', '301'],
+    ['IDENTITY_TRUSTED_ORIGINS', 'https://*.example.test'],
+    ['IDENTITY_BILLY_REDIRECT_URI', 'http://127.0.0.1:8092/callback#'],
+    ['IDENTITY_PUBLIC_ORIGIN', 'https://user:private-value@accounts.example.test'],
+  ])('rejects invalid %s without including its value', (key, value) => {
+    expect(() => loadIdentityConfig({ ...env, [key]: value })).toThrow(
+      `Invalid or missing identity configuration: ${key}`,
+    );
+  });
+
+  it('rejects a reused database role and insecure deployed mode', () => {
+    expect(() =>
+      loadIdentityConfig({ ...env, IDENTITY_POLICY_DB_URL: env.IDENTITY_DB_URL }),
+    ).toThrow('IDENTITY_POLICY_DB_URL');
+    const deployed = {
+      ...env,
+      NODE_ENV: 'production',
+      IDENTITY_PUBLIC_ORIGIN: 'https://accounts.example.test',
+      IDENTITY_BILLY_REDIRECT_URI: 'https://billy.example.test/callback',
+      IDENTITY_BILLY_LOGOUT_URI: 'https://billy.example.test/signed-out',
+    };
+    expect(() => loadIdentityConfig({ ...deployed, IDENTITY_DB_TLS: 'false' })).toThrow(
+      'IDENTITY_DB_TLS',
+    );
+    expect(() => loadIdentityConfig(deployed)).toThrow('IDENTITY_EMAIL_ENDPOINT');
+    expect(
+      loadIdentityConfig({
+        ...deployed,
+        IDENTITY_EMAIL_ENDPOINT: 'https://mail.example.test/send',
+        IDENTITY_EMAIL_SECRET: 'a'.repeat(40),
+      }).dbTls,
+    ).toBe(true);
+  });
+
+  it('redacts transport errors from the email adapter', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('private-value')));
+    const send = createEmailDelivery({
+      ...config,
+      email: { endpoint: 'https://mail.example.test/send', secret: 'private-value' },
+    });
+    await expect(
+      send?.({
+        kind: 'verification',
+        to: 'fixture@example.test',
+        url: 'https://accounts.example.test/verify',
+      }),
+    ).rejects.toThrow(/^Identity email delivery failed$/);
+  });
+});
+
+describe('Entitlement and schema checks', () => {
+  it('maps only database-owned tenant identity and the approved permission', () => {
+    const entitlement = mapEntitlement(tenant);
+    expect(entitlement).toEqual({
+      tenant_id: tenant,
+      product_id: 'billy',
+      permissions: ['ai:use'],
+    });
+    expect(() => mapEntitlement('editable-metadata')).toThrow();
+    expect(isLiveIntrospection({ ...entitlement }, entitlement)).toBe(true);
+    expect(
+      isLiveIntrospection({ ...entitlement, tenant_id: 'editable-metadata' }, entitlement),
+    ).toBe(false);
+    expect(
+      isLiveIntrospection({ ...entitlement, permissions: ['ai:use', 'admin'] }, entitlement),
+    ).toBe(false);
+    expect(isLiveIntrospection({ ...entitlement }, undefined)).toBe(false);
+  });
+
+  it('requires both schema revisions and their tables', async () => {
+    const auth = new pg.Pool();
+    const policy = new pg.Pool();
+    vi.spyOn(auth, 'query').mockImplementation(
+      vi.fn().mockResolvedValue({ rows: [{ revision: FRAMEWORK_REVISION, available: true }] }),
+    );
+    const query = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ version: POLICY_REVISION, available: true }] });
+    vi.spyOn(policy, 'query').mockImplementation(query);
+    try {
+      await expect(checkSchemas(auth, policy)).resolves.toBe(true);
+      query.mockResolvedValue({ rows: [{ version: POLICY_REVISION, available: false }] });
+      await expect(checkSchemas(auth, policy)).resolves.toBe(false);
+    } finally {
+      await Promise.all([auth.end(), policy.end()]);
+    }
+  });
+});
+
+describe('Identity HTTP boundary', () => {
+  it('protects routes, handles readiness and redacts failures', async () => {
+    const logger = new MemoryLogger();
+    const handle = vi.fn(async (request: Request) => {
+      if (request.url.endsWith('/jwks')) throw new Error('private-value');
+      return Response.json({ origin: new URL(request.url).origin });
+    });
+    const metadata = async (): Promise<Response> => Response.json({ issuer: config.issuer });
+    const readiness = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+    const server = createIdentityHttp(
+      config,
+      { handle, openidMetadata: metadata, oauthMetadata: metadata },
+      logger,
+      readiness,
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const headers = { Host: new URL(config.publicOrigin).host };
+    function send(
+      path: string,
+      requestHeaders: Record<string, string>,
+      body?: string,
+    ): Promise<Response> {
+      return new Promise((resolve, reject) => {
+        const options = { method: body === undefined ? 'GET' : 'POST', headers: requestHeaders };
+        const req = httpRequest(url + path, options, (message) => {
+          message.setEncoding('utf8');
+          let data = '';
+          message.on('data', (chunk: string) => {
+            data += chunk;
+          });
+          message.on('end', () =>
+            resolve(new Response(data, { status: message.statusCode ?? 500 })),
+          );
+          message.on('error', reject);
+        });
+        req.on('error', reject);
+        req.end(body);
+      });
+    }
+    const post = (path: string, body: string, origin?: string) =>
+      send(
+        path,
+        {
+          ...headers,
+          'Content-Type': 'application/json',
+          'Content-Length': String(Buffer.byteLength(body)),
+          ...(origin ? { Origin: origin } : {}),
+        },
+        body,
+      );
+    try {
+      expect((await fetch(url + '/healthz')).status).toBe(200);
+      expect(readiness).not.toHaveBeenCalled();
+      expect((await fetch(url + '/readyz')).status).toBe(503);
+      readiness.mockResolvedValue(true);
+      expect((await fetch(url + '/readyz')).status).toBe(200);
+      expect((await fetch(url + '/api/auth/jwks')).status).toBe(400);
+      expect((await post('/api/auth/admin/create-user', '{}', config.publicOrigin)).status).toBe(
+        404,
+      );
+      expect((await post('/api/auth/sign-up/email', '{}', config.publicOrigin)).status).toBe(404);
+      expect((await post('/api/auth/oauth2/register', '{}', config.publicOrigin)).status).toBe(404);
+      expect((await post('/api/auth/sign-in/email', '{}')).status).toBe(403);
+      expect(
+        (await post('/api/auth/sign-in/email', 'a'.repeat(17_000), config.publicOrigin)).status,
+      ).toBe(413);
+      expect(
+        (await post('/api/auth/request-password-reset', '{}', config.publicOrigin)).status,
+      ).toBe(404);
+      expect(handle).not.toHaveBeenCalled();
+      const forwarded = await send('/api/auth/oauth2/authorize', {
+        ...headers,
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'example.test',
+      });
+      expect(await forwarded.json()).toEqual({ origin: config.publicOrigin });
+      const response = await send('/api/auth/jwks', headers);
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain('private-value');
+      expect(JSON.stringify(logger.getEntries())).not.toContain('private-value');
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
+
+  it('builds the installed provider and migration options without opening a database connection', async () => {
+    const pool = new pg.Pool();
+    const connect = vi
+      .spyOn(pool, 'connect')
+      .mockRejectedValue(new Error('No database in this test'));
+    try {
+      const options = identityMigrationOptions(config, pool);
+      expect(options).toMatchObject({
+        baseURL: config.issuer,
+        telemetry: { enabled: false },
+        disabledPaths: ['/token'],
+        emailAndPassword: { disableSignUp: true, requireEmailVerification: true },
+        user: { additionalFields: { enrollmentRef: { input: false, returned: false } } },
+      });
+      expect(options.plugins?.map((plugin) => plugin.id)).toEqual([
+        'admin',
+        'jwt',
+        'oauth-provider',
+      ]);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      await pool.end();
+    }
+  });
+});

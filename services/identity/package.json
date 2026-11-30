@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -14,7 +17,12 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "type-check": "tsc -b --noEmit"
+    "type-check": "tsc -b --noEmit",
+    "start": "node ./dist/start.js",
+    "migrate": "node ./dist/migrate.js",
+    "operator": "node ./dist/operator.js",
+    "test": "vitest run services/identity/tests --root ../.. --maxWorkers 1",
+    "test:postgres": "node ./tests/postgres-oidc.mjs"
   },
   "description": "OICUNT platform identity & authentication microservice",
   "dependencies": {
@@ -22,10 +30,14 @@
     "@oicunt/config": "workspace:*",
     "@oicunt/logging": "workspace:*",
     "@oicunt/observability": "workspace:*",
-    "better-auth": "1.7.29"
+    "better-auth": "1.7.29",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",
+    "@types/pg": "8.23.1",
+    "jose": "6.2.18",
+    "openid-client": "6.9.1",
     "typescript": "~5.7.3"
   }
 }
