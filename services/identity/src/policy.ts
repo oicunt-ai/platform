@@ -14,6 +14,7 @@ export interface Entitlement {
 
 export interface EntitlementReader {
   entitlement(accountId: string): Promise<Entitlement | undefined>;
+  provisionVerifiedAccount?(accountId: string, email: string): Promise<void>;
 }
 
 export function mapEntitlement(tenantId: string): Entitlement {
@@ -36,7 +37,43 @@ export function isLiveIntrospection(
 }
 
 export class IdentityPolicyStore implements EntitlementReader {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly grantFree?: (tenantId: string) => Promise<void>,
+  ) {}
+
+  async provisionVerifiedAccount(accountId: string, email: string): Promise<void> {
+    if (!UUID.test(accountId)) throw new Error('Invalid account identifier');
+    await inTransaction(this.pool, async (client) => {
+      // A stable recovery key and unique account/tenant constraints serialize retries.
+      // The account reservation survives a failed Usage grant for recovery.
+      const inserted = await client.query(
+        `INSERT INTO identity_policy.account (enrollment_id, enrollment_email, account_id, tenant_id)
+         VALUES ($1, $2, $1, $3) ON CONFLICT (account_id) DO NOTHING`,
+        [accountId, email.toLowerCase(), randomUUID()],
+      );
+      if (inserted.rowCount) await this.audit(client, 'account.provisioned', accountId);
+    });
+    const existing = await this.pool.query<{
+      tenant_id: string;
+      suspended_at: Date | null;
+      revoked_at: Date | null;
+    }>(
+      `SELECT a.tenant_id, a.suspended_at, e.revoked_at FROM identity_policy.account a
+       LEFT JOIN identity_policy.product_entitlement e ON e.account_id=a.account_id AND e.product_id=$2
+       WHERE a.account_id=$1 AND a.enrollment_id=a.account_id`,
+      [accountId, PRODUCT],
+    );
+    const row = existing.rows[0];
+    if (!row || row.suspended_at || row.revoked_at) return;
+    if (!this.grantFree) return;
+    await this.grantFree(row.tenant_id);
+    await this.pool.query(
+      `INSERT INTO identity_policy.product_entitlement (account_id, product_id, permission)
+       VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+      [accountId, PRODUCT, AI_PERMISSION],
+    );
+  }
 
   async entitlement(accountId: string): Promise<Entitlement | undefined> {
     if (!UUID.test(accountId)) return;

@@ -6,11 +6,18 @@ import {
 import { APIError, betterAuth, type BetterAuthOptions } from 'better-auth';
 import { admin, jwt } from 'better-auth/plugins';
 import type { Pool } from 'pg';
+import { createHash, randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { inTransaction } from './database.js';
 import { AUTH_PATH, type IdentityConfig } from './config.js';
 import type { DeliverEmail } from './email.js';
 import { isLiveIntrospection, UUID, type EntitlementReader } from './policy.js';
 
 export const SCOPES = ['openid', 'profile', 'email'] as const;
+
+// Better Auth catches background email exceptions and can still return 200.
+// Track the awaited delivery in the originating request so its response is honest.
+const emailDeliveryStatus = new AsyncLocalStorage<{ failed: boolean }>();
 
 export interface IdentityAuth {
   handle(request: Request): Promise<Response>;
@@ -37,6 +44,46 @@ function authOptions(
   deliverEmail?: DeliverEmail,
 ) {
   const productionCookies = config.publicOrigin.startsWith('https:');
+  async function sendWithinBudget(message: Parameters<DeliverEmail>[0]) {
+    if (!deliverEmail) throw new Error('Email delivery unavailable');
+    // Share a durable recipient budget across registration, resend and recovery,
+    // including requests from different IPs. Hash addresses in the limiter store.
+    const key =
+      'email-delivery:' + createHash('sha256').update(message.to.toLowerCase()).digest('hex');
+    const allowed = await inTransaction(database, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
+      const found = await client.query<{ count: number; lastRequest: string }>(
+        'SELECT count, "lastRequest" FROM "rateLimit" WHERE key = $1 FOR UPDATE',
+        [key],
+      );
+      const row = found.rows[0];
+      const now = Date.now();
+      if (row && now - Number(row.lastRequest) < 3600000 && row.count >= 5) return false;
+      if (!row)
+        await client.query(
+          'INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES ($1, $2, 1, $3)',
+          [randomUUID(), key, now],
+        );
+      else
+        await client.query('UPDATE "rateLimit" SET count = $2, "lastRequest" = $3 WHERE key = $1', [
+          key,
+          now - Number(row.lastRequest) >= 3600000 ? 1 : row.count + 1,
+          now,
+        ]);
+      return true;
+    });
+    if (!allowed) throw new Error('Email delivery budget exhausted');
+    await deliverEmail(message);
+  }
+  async function send(message: Parameters<DeliverEmail>[0]) {
+    try {
+      await sendWithinBudget(message);
+    } catch {
+      const status = emailDeliveryStatus.getStore();
+      if (status) status.failed = true;
+      throw new Error('Identity email delivery failed');
+    }
+  }
   return {
     appName: 'OICUNT Accounts',
     baseURL: config.issuer,
@@ -67,6 +114,7 @@ function authOptions(
       max: 240,
       customRules: {
         '/sign-in/email': { window: 60, max: 10 },
+        '/sign-up/email': { window: 3600, max: 5 },
         '/request-password-reset': { window: 60, max: 5 },
         '/send-verification-email': { window: 60, max: 5 },
         // The relying party introspects per request and during streams. The ingress
@@ -85,17 +133,42 @@ function authOptions(
         },
       },
     },
+    databaseHooks: {
+      user: {
+        update: {
+          async after(user) {
+            if (user.emailVerified && user.role !== 'admin')
+              await policy.provisionVerifiedAccount?.(user.id, user.email);
+          },
+        },
+      },
+      session: {
+        create: {
+          async before(session) {
+            // Repair interrupted verification provisioning before allowing sign-in.
+            const result = await database.query<{
+              email: string;
+              emailVerified: boolean;
+              role: string;
+            }>('SELECT email, "emailVerified", role FROM "user" WHERE id = $1', [session.userId]);
+            const user = result.rows[0];
+            if (user?.emailVerified && user.role !== 'admin')
+              await policy.provisionVerifiedAccount?.(session.userId, user.email);
+          },
+        },
+      },
+    },
     emailAndPassword: {
       enabled: true,
-      disableSignUp: true,
+      disableSignUp: !config.publicRegistration,
       requireEmailVerification: true,
-      minPasswordLength: 12,
+      minPasswordLength: 8,
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
       ...(deliverEmail
         ? {
             async sendResetPassword({ user, url }) {
-              await deliverEmail({ kind: 'password-reset', to: user.email, url });
+              await send({ kind: 'password-reset', to: user.email, url });
             },
           }
         : {}),
@@ -103,9 +176,11 @@ function authOptions(
     ...(deliverEmail
       ? {
           emailVerification: {
+            sendOnSignUp: true,
+            sendOnSignIn: false,
             expiresIn: 1800,
             async sendVerificationEmail({ user, url }) {
-              await deliverEmail({ kind: 'verification', to: user.email, url });
+              await send({ kind: 'verification', to: user.email, url });
             },
           },
         }
@@ -123,6 +198,7 @@ function authOptions(
       }),
       oauthProvider({
         loginPage: '/sign-in',
+        signup: { page: config.publicRegistration ? '/sign-up' : '/sign-in' },
         consentPage: '/consent',
         scopes: [...SCOPES],
         requireOpenId: true,
@@ -130,7 +206,7 @@ function authOptions(
         allowDynamicClientRegistration: false,
         allowUnauthenticatedClientRegistration: false,
         generateClientId: () => config.clientId,
-        codeExpiresIn: 60,
+        codeExpiresIn: 300,
         accessTokenExpiresIn: config.tokenSeconds,
         idTokenExpiresIn: 600,
         enforcePerClientResources: true,
@@ -204,11 +280,38 @@ export function createIdentityAuth(
     oauthMetadata,
     async handle(request) {
       const path = new URL(request.url).pathname;
-      const response = await auth.handler(request);
+      if (path === AUTH_PATH + '/sign-up/email') {
+        const input = (await request
+          .clone()
+          .json()
+          .catch(() => null)) as Record<string, unknown> | null;
+        if (
+          !input ||
+          typeof input['name'] !== 'string' ||
+          !input['name'].trim() ||
+          input['name'].length > 120 ||
+          typeof input['password'] !== 'string' ||
+          input['password'] !== input['passwordConfirmation']
+        ) {
+          return Response.json(
+            {
+              code: 'INVALID_REGISTRATION',
+              message: 'Enter your full name and matching passwords.',
+            },
+            { status: 400 },
+          );
+        }
+      }
+      const status = { failed: false };
+      const response = await emailDeliveryStatus.run(status, () => auth.handler(request));
+      if (status.failed) {
+        await response.body?.cancel();
+        return Response.json({ error: 'temporarily_unavailable' }, { status: 503 });
+      }
       if (
         (path === AUTH_PATH + '/send-verification-email' ||
           path === AUTH_PATH + '/request-password-reset') &&
-        response.status !== 429
+        response.ok
       ) {
         await response.body?.cancel();
         return Response.json({ status: true });
@@ -309,9 +412,13 @@ export function createIdentityAuth(
     },
     async sendVerification(email) {
       if (!deliverEmail) throw new Error('Identity email delivery is not configured');
-      await auth.api.sendVerificationEmail({
-        body: { email, callbackURL: config.publicOrigin + '/sign-in' },
-      });
+      const status = { failed: false };
+      await emailDeliveryStatus.run(status, () =>
+        auth.api.sendVerificationEmail({
+          body: { email, callbackURL: config.publicOrigin + '/sign-in' },
+        }),
+      );
+      if (status.failed) throw new Error('Identity email delivery failed');
     },
     async registerBilly(headers) {
       const client = await auth.api.adminCreateOAuthClient({

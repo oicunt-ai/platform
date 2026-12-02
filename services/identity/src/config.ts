@@ -21,7 +21,20 @@ export interface IdentityConfig extends BaseServiceConfig {
   readonly rotationSeconds: number;
   readonly keyGraceSeconds: number;
   readonly logLevel: LogLevel;
-  readonly email?: { readonly endpoint: string; readonly secret: string };
+  readonly email?:
+    | { readonly endpoint: string; readonly secret: string; readonly from?: string }
+    | {
+        readonly smtp: {
+          readonly host: string;
+          readonly port: number;
+          readonly secure: boolean;
+          readonly user: string;
+          readonly password: string;
+          readonly fromName: string;
+        };
+      };
+  readonly publicRegistration: boolean;
+  readonly freeUsage?: { readonly endpoint: string; readonly secret: string };
 }
 
 export class IdentityConfigError extends Error {
@@ -153,7 +166,32 @@ export function loadIdentityConfig(env: NodeJS.ProcessEnv = process.env): Identi
   }
 
   let email: IdentityConfig['email'];
-  if (deployed || env['IDENTITY_EMAIL_ENDPOINT'] || env['IDENTITY_EMAIL_SECRET']) {
+  // Empty credential placeholders do not select SMTP. One filled credential
+  // selects it and fails configuration until the other is supplied.
+  if (env['IDENTITY_SMTP_USER'] || env['IDENTITY_SMTP_PASSWORD']) {
+    const host = env['IDENTITY_SMTP_HOST'] ?? 'smtp.gmail.com';
+    if (!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i.test(host) || host.includes('..'))
+      throw new IdentityConfigError('IDENTITY_SMTP_HOST');
+    const port = number('IDENTITY_SMTP_PORT', 465, 1, 65535);
+    const secure = env['IDENTITY_SMTP_SECURE'] ?? 'true';
+    if ((secure !== 'true' && secure !== 'false') || (secure === 'false' && port !== 587))
+      throw new IdentityConfigError('IDENTITY_SMTP_SECURE');
+    const user = required('IDENTITY_SMTP_USER');
+    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(user))
+      throw new IdentityConfigError('IDENTITY_SMTP_USER');
+    const password = required('IDENTITY_SMTP_PASSWORD');
+    if (/[\r\n]/.test(password)) throw new IdentityConfigError('IDENTITY_SMTP_PASSWORD');
+    const fromName = env['IDENTITY_SMTP_FROM_NAME'] ?? 'OICUNT Accounts';
+    if (
+      !fromName ||
+      fromName.trim() !== fromName ||
+      [...fromName].some(
+        (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+      )
+    )
+      throw new IdentityConfigError('IDENTITY_SMTP_FROM_NAME');
+    email = { smtp: { host, port, secure: secure === 'true', user, password, fromName } };
+  } else if (deployed || env['IDENTITY_EMAIL_ENDPOINT'] || env['IDENTITY_EMAIL_SECRET']) {
     const endpoint = required('IDENTITY_EMAIL_ENDPOINT');
     if (url('IDENTITY_EMAIL_ENDPOINT', endpoint, 'http').protocol !== 'https:') {
       throw new IdentityConfigError('IDENTITY_EMAIL_ENDPOINT');
@@ -162,12 +200,34 @@ export function loadIdentityConfig(env: NodeJS.ProcessEnv = process.env): Identi
     if (emailSecret.length < 32 || /[^\x21-\x7e]/.test(emailSecret)) {
       throw new IdentityConfigError('IDENTITY_EMAIL_SECRET');
     }
-    email = { endpoint, secret: emailSecret };
+    const from = env['IDENTITY_EMAIL_FROM'];
+    if (from && (!/^\S+@\S+\.\S+$/.test(from) || endpoint !== 'https://api.resend.com/emails'))
+      throw new IdentityConfigError('IDENTITY_EMAIL_FROM');
+    email = { endpoint, secret: emailSecret, ...(from ? { from } : {}) };
   }
 
+  const registration = env['IDENTITY_PUBLIC_REGISTRATION'] ?? 'false';
+  if (!['true', 'false'].includes(registration) || (registration === 'true' && !email)) {
+    throw new IdentityConfigError('IDENTITY_PUBLIC_REGISTRATION');
+  }
+  if (deployed && registration === 'true' && env['IDENTITY_EMAIL_DELIVERY_VERIFIED'] !== 'true') {
+    throw new IdentityConfigError('IDENTITY_EMAIL_DELIVERY_VERIFIED');
+  }
+  let freeUsage: IdentityConfig['freeUsage'];
+  if (registration === 'true') {
+    const endpoint = required('IDENTITY_FREE_USAGE_ENDPOINT');
+    const parsed = url('IDENTITY_FREE_USAGE_ENDPOINT', endpoint, 'http');
+    if (parsed.pathname !== '/internal/v1/usage/free-allowances' || parsed.search || parsed.hash)
+      throw new IdentityConfigError('IDENTITY_FREE_USAGE_ENDPOINT');
+    const usageSecret = required('IDENTITY_FREE_USAGE_SECRET');
+    if (usageSecret.length < 32) throw new IdentityConfigError('IDENTITY_FREE_USAGE_SECRET');
+    freeUsage = { endpoint, secret: usageSecret };
+  }
   return {
     ...createBaseConfig(IDENTITY_SERVICE_NAME, { environment, host, port }),
     authDbUrl,
+    publicRegistration: registration === 'true',
+    ...(freeUsage ? { freeUsage } : {}),
     policyDbUrl,
     dbTls: tls === 'true',
     publicOrigin,

@@ -16,6 +16,7 @@ const EMAIL_ROUTES = new Set([
 ]);
 
 const PUBLIC_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  '/sign-up/email': ['POST'],
   '/sign-in/email': ['POST'],
   '/sign-out': ['POST'],
   '/update-user': ['POST'],
@@ -26,6 +27,7 @@ const PUBLIC_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = {
   '/reset-password': ['POST'],
   '/oauth2/authorize': ['GET'],
   '/oauth2/consent': ['POST'],
+  '/oauth2/continue': ['POST'],
   '/oauth2/token': ['POST'],
   '/oauth2/introspect': ['POST'],
   '/oauth2/revoke': ['POST'],
@@ -107,7 +109,7 @@ export function createIdentityHttp(
       res.end(script ? accountsScript : accountsStyle);
       return;
     }
-    const page = method === 'GET' && accountsPage(path, emailEnabled);
+    const page = method === 'GET' && accountsPage(path, emailEnabled, config.publicRegistration);
     if (page) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(page);
@@ -142,7 +144,11 @@ export function createIdentityHttp(
       : Object.hasOwn(PUBLIC_AUTH_ROUTES, endpoint)
         ? PUBLIC_AUTH_ROUTES[endpoint]
         : undefined;
-    if (!methods || (!emailEnabled && (EMAIL_ROUTES.has(endpoint) || resetLink))) {
+    if (
+      !methods ||
+      (endpoint === '/sign-up/email' && !config.publicRegistration) ||
+      (!emailEnabled && (EMAIL_ROUTES.has(endpoint) || resetLink))
+    ) {
       json(res, 404, { error: 'not_found' });
       return;
     }

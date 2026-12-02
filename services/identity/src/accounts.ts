@@ -1,4 +1,12 @@
 const pageDefinitions = {
+  '/verify-email': {
+    title: 'Verify your email',
+    form: '<p>Open the verification link in your inbox, then sign in.</p><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required><button class="secondary" type="submit">Resend verification email</button><a data-account-link href="/sign-in">Sign in</a>',
+  },
+  '/sign-up': {
+    title: 'Create your OICUNT account',
+    form: '<label for="name">Full name</label><input id="name" name="name" autocomplete="name" maxlength="120" required><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><label for="passwordConfirmation">Confirm password</label><input id="passwordConfirmation" name="passwordConfirmation" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><p class="hint">Use 8–128 characters. Verify your email before signing in.</p><button class="primary" type="submit">Create account</button><a data-account-link href="/sign-in">Already have an account? Sign in</a>',
+  },
   '/sign-in': {
     title: 'Sign in to OICUNT',
     form: '<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="visibility" aria-controls="password" aria-label="Show password" aria-pressed="false">Show</button></div><button class="primary" type="submit">Sign in</button><div id="links"></div>',
@@ -13,7 +21,7 @@ const pageDefinitions = {
   },
   '/reset-password': {
     title: 'Reset your password',
-    form: '<label for="newPassword">New password</label><div class="password-field"><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><button type="button" class="visibility" aria-controls="newPassword" aria-label="Show password" aria-pressed="false">Show</button></div><p class="hint">Use at least 12 characters.</p><button class="primary">Reset password</button>',
+    form: '<label for="newPassword">New password</label><div class="password-field"><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><button type="button" class="visibility" aria-controls="newPassword" aria-label="Show password" aria-pressed="false">Show</button></div><p class="hint">Use 8–128 characters.</p><button class="primary">Reset password</button>',
   },
   '/auth-error': {
     title: 'Sign-in could not continue',
@@ -25,19 +33,29 @@ const pageDefinitions = {
   },
 } as const;
 
-export function accountsPage(path: string, emailEnabled: boolean): string | undefined {
+export function accountsPage(
+  path: string,
+  emailEnabled: boolean,
+  registration = false,
+): string | undefined {
   if (!Object.hasOwn(pageDefinitions, path)) return;
-  if (!emailEnabled && (path === '/email-help' || path === '/reset-password')) return;
+  if (path === '/sign-up' && !registration) return;
+  if (
+    !emailEnabled &&
+    (path === '/email-help' || path === '/reset-password' || path === '/verify-email')
+  )
+    return;
   const { title, form } = pageDefinitions[path as keyof typeof pageDefinitions];
   const links = emailEnabled
-    ? '<a href="/email-help">Verify email or reset password</a>'
+    ? '<a data-account-link href="/email-help">Verify email or reset password</a>' +
+      (registration ? '<p><a data-account-link href="/sign-up">Create an account</a></p>' : '')
     : '<p class="hint">Need account help? Contact the team that invited you.</p>';
   const content =
     path === '/auth-error' || path === '/signed-out'
       ? form
       : `<form method="post">${form.replace('<div id="links"></div>', links)}</form>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · OICUNT Accounts</title><link rel="stylesheet" href="/accounts.css"><script src="/accounts.js" defer></script></head><body>
-<main><header class="brand"><span class="mark" aria-hidden="true">OI</span> OICUNT <span class="muted">Accounts</span><select id="appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></header><section><h1>${title}</h1>${content}<p id="result" role="status" aria-live="polite" aria-atomic="true"></p></section><footer>One account across OICUNT applications</footer></main></body></html>`;
+<main><header class="brand"><span class="mark" aria-hidden="true">OI</span> OICUNT <span class="muted">Accounts</span><select id="appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></header><section><h1>${title}</h1>${content}<p id="result" class="result" role="status" aria-live="polite" aria-atomic="true"></p></section><footer>One account across OICUNT applications</footer></main></body></html>`;
 }
 
 export const accountsStyle = `
@@ -54,6 +72,8 @@ const form = document.querySelector('form');
 const result = document.querySelector('#result');
 const path = location.pathname;
 const params = new URLSearchParams(location.search);
+document.querySelectorAll('[data-account-link]').forEach(link => { link.search = params.toString(); });
+const continuation = location.origin + '/sign-in' + (params.has('sig') ? '?' + params.toString() : '');
 const appearance = document.querySelector('#appearance');
 try { const saved = localStorage.getItem('oicunt-appearance'); if (saved === 'light' || saved === 'dark') { appearance.value = saved; document.documentElement.dataset.theme = saved; } } catch {}
 appearance.addEventListener('change', () => { const value = appearance.value; if (value === 'light' || value === 'dark') document.documentElement.dataset.theme = value; else delete document.documentElement.dataset.theme; try { if (value === 'system') localStorage.removeItem('oicunt-appearance'); else localStorage.setItem('oicunt-appearance', value); } catch {} });
@@ -67,14 +87,25 @@ document.querySelectorAll('.visibility').forEach((button) => button.addEventList
   button.setAttribute('aria-pressed', String(visible));
 }));
 if (path === '/sign-in' && params.has('error')) report('This sign-in request is invalid or has expired. Start again from your application.', true);
+if (path === '/verify-email') { try { if (sessionStorage.getItem('oicunt-email-failed') === '1') { sessionStorage.removeItem('oicunt-email-failed'); report('We could not send your verification email. Enter your address below to try again.', true); } } catch {} }
+if (params.has('sig') && Number(params.get('exp')) * 1000 < Date.now()) report('Your account email link can still verify your email, but this application request has expired. Return to BILLY and log in again.', true);
 if (path === '/reset-password' && !params.get('token')) { form.hidden = true; report('This reset link is invalid or has expired. Request a new email.', true); }
 if (form) {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!form.reportValidity()) { report('Check your entries and try again.', true); return; }
   const input = Object.fromEntries(new FormData(form));
+  if (path === '/sign-up' && input.password !== input.passwordConfirmation) { report('Passwords do not match.', true); return; }
   let endpoint;
   switch (path) {
+    case '/sign-up':
+      endpoint = '/sign-up/email';
+      input.callbackURL = continuation;
+      break;
+    case '/verify-email':
+      endpoint = '/send-verification-email';
+      input.callbackURL = continuation;
+      break;
     case '/sign-in':
       endpoint = '/sign-in/email';
       if (params.has('sig')) input.oauth_query = params.toString();
@@ -86,8 +117,8 @@ form.addEventListener('submit', async (event) => {
       break;
     case '/email-help':
       endpoint = event.submitter?.value === 'reset' ? '/request-password-reset' : '/send-verification-email';
-      if (event.submitter?.value === 'reset') input.redirectTo = location.origin + '/reset-password';
-      else input.callbackURL = location.origin + '/sign-in';
+      if (event.submitter?.value === 'reset') input.redirectTo = location.origin + '/reset-password' + (params.has('sig') ? '?' + params.toString() : '');
+      else input.callbackURL = continuation;
       break;
     case '/reset-password':
       endpoint = '/reset-password';
@@ -106,12 +137,26 @@ form.addEventListener('submit', async (event) => {
       headers: {'Content-Type':'application/json', 'Accept':'application/json'},
       body: JSON.stringify(input),
     });
-    const data = await response.json();
-    if (path === '/email-help') {
+    let data = await response.json();
+    if (response.status === 429) { report('Too many requests. Please wait before trying again.', true); return; }
+    if (path === '/sign-up' && response.status >= 500) { try { sessionStorage.setItem('oicunt-email-failed', '1'); } catch {} location.assign('/verify-email' + location.search); return; }
+    if (response.ok && (path === '/email-help' || path === '/verify-email')) {
       report('If the account is eligible, you will receive an email.');
       return;
     }
-    if (!response.ok) throw new Error('Request failed');
+    if (!response.ok) {
+      const messages = { INVALID_EMAIL: 'Enter a valid email address.', PASSWORD_TOO_SHORT: 'Use at least 8 characters.', PASSWORD_TOO_LONG: 'Use no more than 128 characters.', EMAIL_NOT_VERIFIED: 'Verify your email before signing in. Use the account email link below to request another email.', INVALID_EMAIL_OR_PASSWORD: 'Email or password is incorrect.' };
+      report(messages[data.code] || 'Could not complete the request. Check your details and try again.', true); return;
+    }
+    if (path === '/sign-up') { location.assign('/verify-email' + location.search); return; }
+    if (path === '/sign-in' && params.get('prompt')?.split(' ').includes('create') && params.has('sig')) {
+      const resumed = await fetch('/api/auth/oauth2/continue', {
+        method: 'POST', redirect: 'error', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ created: true, oauth_query: params.toString() }),
+      });
+      if (!resumed.ok) throw new Error('Continuation expired');
+      data = await resumed.json();
+    }
     if (typeof data.url === 'string' && data.redirect) {
       const target = new URL(data.url, location.origin);
       if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) throw new Error('Invalid return');
@@ -121,7 +166,7 @@ form.addEventListener('submit', async (event) => {
       report(path === '/reset-password' ? 'Password reset. Return to your application to sign in.' : 'Signed in. Return to your application to continue.');
     }
   } catch {
-    report(path === '/email-help' ? 'If the account is eligible, you will receive an email.' : 'Could not complete the request. Check your details or start again from your application.', true);
+    report('Could not complete the request. Check your details or try again shortly.', true);
   } finally {
     if (submitter) submitter.disabled = false;
     form.removeAttribute('aria-busy');

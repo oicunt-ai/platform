@@ -11,10 +11,23 @@ async function main(): Promise<void> {
   const service = assembleIdentity(config, logger);
   let closing = false;
   let server: Server;
+  let reconciling = false;
+  const reconcile = async () => {
+    if (reconciling || closing) return;
+    reconciling = true;
+    try {
+      await service.reconcileVerifiedAccounts();
+    } catch {
+      logger.error('Identity tenant reconciliation failed; will retry');
+    } finally {
+      reconciling = false;
+    }
+  };
   try {
     if (!(await checkSchemas(service.frameworkPool, service.policyPool))) {
       throw new Error('Identity schemas unavailable');
     }
+    await reconcile();
     server = createIdentityHttp(
       config,
       service.auth,
@@ -28,9 +41,14 @@ async function main(): Promise<void> {
     throw error;
   }
   logger.info('Identity listener started');
+  const recovery = setInterval(() => {
+    void reconcile();
+  }, 60000);
+  recovery.unref();
   function shutDown() {
     if (closing) return;
     closing = true;
+    clearInterval(recovery);
     const deadline = setTimeout(() => server.closeAllConnections(), 5000);
     deadline.unref();
     server.close(() => {
