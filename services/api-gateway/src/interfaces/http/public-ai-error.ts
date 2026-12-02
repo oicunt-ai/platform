@@ -5,6 +5,8 @@ const messages: Record<PublicAiErrorCode, string> = {
   AUTHENTICATION_ERROR: 'Authentication is required.',
   FORBIDDEN: 'Access to this operation is not permitted.',
   RATE_LIMITED: 'The request rate limit has been reached.',
+  DAILY_LIMITED:
+    "You've reached your daily message limit. Please try again after your limit resets.",
   CONCURRENCY_LIMITED: 'The active stream limit has been reached.',
   MODEL_UNAVAILABLE: 'The selected model is unavailable.',
   PROVIDER_UNAVAILABLE: 'The model provider is temporarily unavailable.',
@@ -22,9 +24,11 @@ export function normalizePublicAiError(statusCode: number, body: unknown): unkno
   else if (statusCode === 403) code = 'FORBIDDEN';
   else if (statusCode === 429) {
     code =
-      upstreamCode.includes('CONCURRENCY') || upstreamCode.includes('QUOTA')
-        ? 'CONCURRENCY_LIMITED'
-        : 'RATE_LIMITED';
+      upstreamCode === 'DAILY_LIMITED'
+        ? 'DAILY_LIMITED'
+        : upstreamCode.includes('CONCURRENCY')
+          ? 'CONCURRENCY_LIMITED'
+          : 'RATE_LIMITED';
   } else if (statusCode === 499 || upstreamCode.includes('CANCEL')) code = 'CANCELLED';
   else if (statusCode === 504 || upstreamCode.includes('TIMEOUT')) code = 'TIMEOUT';
   else if (upstreamCode.includes('MEMORY') || upstreamCode.includes('PERSIST')) {

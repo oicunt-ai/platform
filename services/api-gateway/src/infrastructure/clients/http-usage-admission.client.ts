@@ -27,6 +27,43 @@ export class HttpUsageAdmissionClient implements UsageAdmissionPort {
     }
   }
 
+  async dailyStatus(input: {
+    tenantId: string;
+    userId: string;
+    requestId: string;
+    correlationId: string;
+  }) {
+    const response = await this.call(
+      '/internal/v1/usage/admissions/daily-status',
+      input,
+      undefined,
+      undefined,
+      'GET',
+    );
+    const data: unknown = (response as { data?: unknown }).data;
+    if (!data || typeof data !== 'object')
+      throw new BadGatewayError('Usage status returned an invalid response');
+    const status = data as Record<string, unknown>;
+    if (
+      !Number.isSafeInteger(status.limit) ||
+      !Number.isSafeInteger(status.used) ||
+      !Number.isSafeInteger(status.remaining) ||
+      typeof status.resetAt !== 'string' ||
+      !Number.isFinite(Date.parse(status.resetAt)) ||
+      (status.limit as number) < 1 ||
+      (status.used as number) < 0 ||
+      status.remaining !== Math.max(0, (status.limit as number) - (status.used as number))
+    ) {
+      throw new BadGatewayError('Usage status returned an invalid response');
+    }
+    return {
+      limit: status.limit as number,
+      used: status.used as number,
+      remaining: status.remaining as number,
+      resetAt: status.resetAt,
+    };
+  }
+
   async acquire(
     input: Parameters<UsageAdmissionPort['acquire']>[0],
   ): Promise<{ leaseId?: string }> {
@@ -82,6 +119,7 @@ export class HttpUsageAdmissionClient implements UsageAdmissionPort {
     context: { tenantId: string; userId: string; requestId: string; correlationId: string },
     body: unknown,
     signal?: AbortSignal,
+    method: 'GET' | 'POST' = 'POST',
   ): Promise<unknown> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -152,9 +190,9 @@ export class HttpUsageAdmissionClient implements UsageAdmissionPort {
     try {
       const racers: Array<Promise<unknown>> = [
         fetch(`${this.baseUrl.replace(/\/+$/, '')}${path}`, {
-          method: 'POST',
+          method,
           headers,
-          body: JSON.stringify(body),
+          ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
           signal: controller.signal,
         }),
         timeoutGate,

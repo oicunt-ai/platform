@@ -57,6 +57,12 @@ class FakeAdmission implements UsageAdmissionPort {
   public acquires: Array<{ tenantId: string; userId: string; stream: boolean }> = [];
   public releases: Array<{ tenantId: string; userId: string; leaseId: string }> = [];
   public mode: 'allow' | 'deny' | 'fail' = 'allow';
+  public statusCalls: Array<{ tenantId: string; userId: string }> = [];
+
+  async dailyStatus(input: { tenantId: string; userId: string }) {
+    this.statusCalls.push({ tenantId: input.tenantId, userId: input.userId });
+    return { limit: 50, used: 7, remaining: 43, resetAt: '2026-12-03T00:00:00.000Z' };
+  }
 
   async acquire(input: {
     tenantId: string;
@@ -216,6 +222,28 @@ describe('API Gateway - Admission preflight and safety regression', () => {
     } finally {
       fakeAdmission.mode = 'allow';
     }
+  });
+
+  it('returns only the authenticated account usage and rejects missing AI scope', async () => {
+    const allowed = await fetch(`http://127.0.0.1:${gatewayPort}/api/v1/ai/usage`, {
+      headers: { Authorization: `Bearer ${signToken('usage-user', 'usage-tenant', 'ai:use')}` },
+    });
+    expect(allowed.status).toBe(200);
+    expect((await allowed.json()) as CompletionBody).toMatchObject({
+      success: true,
+      data: { limit: 50, used: 7, remaining: 43 },
+    });
+    expect(fakeAdmission.statusCalls.at(-1)).toEqual({
+      tenantId: 'usage-tenant',
+      userId: 'usage-user',
+    });
+    const denied = await fetch(`http://127.0.0.1:${gatewayPort}/api/v1/ai/usage`, {
+      headers: {
+        Authorization: `Bearer ${signToken('usage-user', 'usage-tenant', 'billing:read')}`,
+      },
+    });
+    expect(denied.status).toBe(403);
+    expect(fakeAdmission.statusCalls).toHaveLength(1);
   });
 
   it('F. preserves the original path with admission disabled', async () => {

@@ -2,6 +2,8 @@ import type { DatabasePoolConfig } from './infrastructure/database/connection.js
 import type { LogLevel } from './infrastructure/logging/logger.js';
 
 export interface UsageConfig {
+  readonly freeDailyRequests: number;
+  readonly freeProvisionSecret: string | undefined;
   readonly serviceName: string;
   readonly port: number;
   readonly host: string;
@@ -59,6 +61,10 @@ export function loadUsageConfig(overrides: Partial<UsageConfig> = {}): UsageConf
   };
 
   const config: UsageConfig = {
+    freeDailyRequests:
+      overrides.freeDailyRequests ?? Number(process.env['USAGE_FREE_DAILY_REQUESTS'] ?? 50),
+    freeProvisionSecret:
+      overrides.freeProvisionSecret ?? process.env['USAGE_FREE_PROVISION_SECRET'],
     serviceName: overrides.serviceName ?? 'usage',
     port: overrides.port ?? parseInteger(process.env['USAGE_SERVICE_PORT']) ?? 8090,
     // Bind host: defaults to ALL interfaces (0.0.0.0). Operators who want a

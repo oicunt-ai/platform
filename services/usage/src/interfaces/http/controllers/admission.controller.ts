@@ -12,6 +12,7 @@ import type { RequestContext } from '../context.js';
 import { readJsonBody, sendJsonResponse } from '../middleware.js';
 
 export interface AdmissionLimits {
+  readonly freeDailyRequests: number;
   readonly tenantRequestsPerMinute: number;
   readonly userRequestsPerMinute: number;
   readonly tenantConcurrentStreams: number;
@@ -23,6 +24,24 @@ export class AdmissionController {
     private readonly db: DatabasePool,
     private readonly limits: AdmissionLimits,
   ) {}
+
+  async provisionFree(
+    req: IncomingMessage,
+    res: ServerResponse,
+    context: RequestContext,
+  ): Promise<void> {
+    const body = await readJsonBody<{ tenantId?: string }>(req);
+    if (!body.tenantId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(body.tenantId))
+      throw new UsageValidationError('Valid tenantId required');
+    if (!this.limits.freeDailyRequests || this.limits.freeDailyRequests < 1)
+      throw new UsageError('Free allowance disabled', 'FORBIDDEN', 403);
+    await this.db.query(
+      `INSERT INTO oicunt_usage.admission_windows (scope_type, scope_id, window_start, request_count)
+       VALUES ('free-grant', $1, '1970-01-01', 0) ON CONFLICT DO NOTHING`,
+      [body.tenantId],
+    );
+    sendJsonResponse(res, 200, { success: true, data: { provisioned: true } }, context);
+  }
 
   async acquire(req: IncomingMessage, res: ServerResponse, context: RequestContext): Promise<void> {
     const body = await readJsonBody<{ tenantId?: string; userId?: string; stream?: boolean }>(req);
@@ -37,6 +56,16 @@ export class AdmissionController {
     await this.db.withTransaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [body.tenantId]);
       await client.query('DELETE FROM oicunt_usage.admission_leases WHERE expires_at <= NOW()');
+      const daily = await client.query(
+        `INSERT INTO oicunt_usage.admission_windows (scope_type, scope_id, window_start, request_count)
+         VALUES ('daily-user', $1, date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', 1)
+         ON CONFLICT (scope_type, scope_id, window_start) DO UPDATE
+         SET request_count = oicunt_usage.admission_windows.request_count + 1
+         WHERE oicunt_usage.admission_windows.request_count < $2`,
+        [`${body.tenantId}:${body.userId}`, this.limits.freeDailyRequests],
+      );
+      if (daily.rowCount !== 1)
+        throw new UsageError('Daily message allowance exhausted', 'DAILY_LIMITED', 429);
       await this.incrementWindow(
         client,
         'tenant',
@@ -75,6 +104,36 @@ export class AdmissionController {
           allowed: true,
           leaseId: body.stream ? leaseId : null,
           retryAfter: retryAfterSeconds,
+        },
+      },
+      context,
+    );
+  }
+
+  async dailyStatus(res: ServerResponse, context: RequestContext): Promise<void> {
+    const tenantId = context.tenantId;
+    const userId = context.userId;
+    if (!tenantId || !userId)
+      throw new UsageValidationError('Authenticated tenant and user required');
+    const result = await this.db.query<{ used: number; reset_at: Date }>(
+      `WITH current_day AS MATERIALIZED (SELECT date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS starts_at)
+       SELECT COALESCE((SELECT request_count FROM oicunt_usage.admission_windows
+         WHERE scope_type = 'daily-user' AND scope_id = $1
+           AND window_start = current_day.starts_at), 0)::int AS used,
+         current_day.starts_at + INTERVAL '1 day' AS reset_at FROM current_day`,
+      [`${tenantId}:${userId}`],
+    );
+    const used = result.rows[0]?.used ?? 0;
+    sendJsonResponse(
+      res,
+      200,
+      {
+        success: true,
+        data: {
+          limit: this.limits.freeDailyRequests,
+          used,
+          remaining: Math.max(0, this.limits.freeDailyRequests - used),
+          resetAt: result.rows[0]?.reset_at.toISOString(),
         },
       },
       context,

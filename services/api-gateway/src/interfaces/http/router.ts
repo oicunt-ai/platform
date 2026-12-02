@@ -78,6 +78,11 @@ export function createHttpRouter(options: RouterOptions) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/v1/ai/usage') {
+        await options.completionController.handleDailyStatus(req, res, context);
+        return;
+      }
+
       if (pathname === '/api/v1/ai/conversations' && (method === 'GET' || method === 'POST')) {
         await options.resourcesController.handle(
           req,

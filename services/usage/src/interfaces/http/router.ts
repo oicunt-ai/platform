@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import type { DatabasePool } from '../../infrastructure/database/connection.js';
 import type { JsonLogger } from '../../infrastructure/logging/logger.js';
 import type { UsageQueueConsumerPort } from '../../application/ports/usage-queue-consumer.port.js';
@@ -21,6 +22,7 @@ export interface RouterDependencies {
   readonly dbPool: DatabasePool | null;
   readonly queueConsumer?: UsageQueueConsumerPort | null | undefined;
   readonly internalToken?: string | undefined;
+  readonly freeProvisionSecret?: string | undefined;
   readonly logger?: JsonLogger | undefined;
 }
 
@@ -29,6 +31,29 @@ export function createHttpRouter(deps: RouterDependencies) {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const pathname = url.pathname;
     const method = req.method?.toUpperCase();
+
+    if (method === 'POST' && pathname === '/internal/v1/usage/free-allowances') {
+      const expected = deps.freeProvisionSecret;
+      const given = req.headers.authorization?.slice(7);
+      if (
+        !expected ||
+        expected.length < 32 ||
+        !given ||
+        req.headers.authorization?.slice(0, 7) !== 'Bearer ' ||
+        given.length !== expected.length ||
+        !timingSafeEqual(Buffer.from(given), Buffer.from(expected))
+      ) {
+        res.writeHead(401).end();
+        return;
+      }
+      try {
+        if (!deps.admissionController) throw new Error('Admission unavailable');
+        await deps.admissionController.provisionFree(req, res, extractRequestContext(req, res));
+      } catch {
+        res.writeHead(503).end();
+      }
+      return;
+    }
 
     // Health endpoints bypass authentication
     if (isHealthCheckPath(pathname)) {
@@ -63,6 +88,12 @@ export function createHttpRouter(deps: RouterDependencies) {
       if (method === 'POST' && pathname === '/internal/v1/usage/admissions/release') {
         if (!deps.admissionController) throw new Error('Admission control requires PostgreSQL');
         await deps.admissionController.release(req, res, context);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/internal/v1/usage/admissions/daily-status') {
+        if (!deps.admissionController) throw new Error('Admission control requires PostgreSQL');
+        await deps.admissionController.dailyStatus(res, context);
         return;
       }
 

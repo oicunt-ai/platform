@@ -45,6 +45,7 @@ function validEnv(): void {
   process.env['DATABASE_USER'] = 'postgres';
   process.env['DATABASE_PASSWORD'] = 'pw';
   process.env['RABBITMQ_URL'] = 'amqp://user:pw@127.0.0.1:5672';
+  process.env['USAGE_FREE_PROVISION_SECRET'] = 'x'.repeat(32);
 }
 
 function stubPool(recorded: string[]): DatabasePool {
@@ -165,10 +166,22 @@ describe('configuration normalization and precedence', () => {
 describe('validateStartupConfig (fail-closed standalone contract)', () => {
   it('reports every missing requirement by name', () => {
     expect(validateStartupConfig(loadUsageConfig())).toEqual([
+      'USAGE_FREE_PROVISION_SECRET',
       'PLATFORM_USAGE_INTERNAL_TOKEN',
       'USE_DATABASE=true with DATABASE_HOST/PORT/USER/PASSWORD (or USAGE_DB_* variants)',
       'USE_RABBITMQ=true with RABBITMQ_URL',
     ]);
+  });
+
+  it('defaults to 50 daily requests and validates configured positive limits', () => {
+    expect(loadUsageConfig().freeDailyRequests).toBe(50);
+    validEnv();
+    process.env['USAGE_FREE_DAILY_REQUESTS'] = '75';
+    expect(loadUsageConfig().freeDailyRequests).toBe(75);
+    process.env['USAGE_FREE_DAILY_REQUESTS'] = '0';
+    expect(validateStartupConfig(loadUsageConfig())).toContain(
+      'USAGE_FREE_DAILY_REQUESTS (integer 1-10000)',
+    );
   });
 
   it('passes a fully configured service', () => {

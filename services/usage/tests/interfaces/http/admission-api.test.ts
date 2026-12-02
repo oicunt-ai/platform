@@ -18,6 +18,7 @@ interface FakeLease {
  */
 class FakeAdmissionPool {
   public leases = new Map<string, FakeLease>();
+  public now = () => new Date();
   private windows = new Map<string, number>();
 
   public async query(
@@ -25,6 +26,21 @@ class FakeAdmissionPool {
     params: unknown[] = [],
   ): Promise<{ rows: any[]; rowCount: number | null }> {
     const sql = text.replace(/\s+/g, ' ');
+    if (sql.includes("VALUES ('daily-user'")) {
+      const [scopeId, limit] = params as [string, number];
+      const key = `daily-user|${scopeId}|${this.now().toISOString().slice(0, 10)}`;
+      const current = this.windows.get(key) ?? 0;
+      if (current >= limit) return { rows: [], rowCount: 0 };
+      this.windows.set(key, current + 1);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("scope_type = 'daily-user'") && sql.includes('AS used')) {
+      const [scopeId] = params as [string];
+      const key = `daily-user|${scopeId}|${this.now().toISOString().slice(0, 10)}`;
+      const resetAt = this.now();
+      resetAt.setUTCHours(24, 0, 0, 0);
+      return { rows: [{ used: this.windows.get(key) ?? 0, reset_at: resetAt }], rowCount: 1 };
+    }
     if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: null };
     if (
       sql.includes('DELETE FROM oicunt_usage.admission_leases WHERE expires_at <= NOW()') &&
@@ -209,6 +225,8 @@ describe('Usage Admission Lease Ownership', () => {
         useDatabase: false,
         useRabbitMq: false,
         logLevel: 'silent',
+        tenantRequestsPerMinute: 100,
+        userRequestsPerMinute: 100,
       },
       {
         repository: new InMemoryUsageRepository(),
@@ -416,5 +434,63 @@ describe('Usage Admission Lease Ownership', () => {
       body: JSON.stringify({ tenantId: tenant, userId: owner, stream: false }),
     });
     expect(res.status).toBe(403);
+  });
+
+  it('caps concurrent daily message requests at 50 and reports the next UTC reset', async () => {
+    const dailyTenant = 'tenant-daily-account';
+    const responses = await Promise.all(
+      Array.from({ length: 51 }, (_, index) =>
+        fetch(`${baseUrl}/internal/v1/usage/admissions`, {
+          method: 'POST',
+          headers: signedHeaders({
+            tenantId: dailyTenant,
+            userId: owner,
+            correlationId: `daily-${index}`,
+          }),
+          body: JSON.stringify({ tenantId: dailyTenant, userId: owner, stream: false }),
+        }),
+      ),
+    );
+    expect(responses.filter((response) => response.status === 201)).toHaveLength(50);
+    const denied = responses.find((response) => response.status === 429);
+    expect(((await denied?.json()) as { error?: { code?: string } } | undefined)?.error?.code).toBe(
+      'DAILY_LIMITED',
+    );
+    const statusResponse = await fetch(`${baseUrl}/internal/v1/usage/admissions/daily-status`, {
+      headers: signedHeaders({
+        tenantId: dailyTenant,
+        userId: owner,
+        correlationId: 'daily-status',
+      }),
+    });
+    expect(statusResponse.status).toBe(200);
+    const status = (await statusResponse.json()) as {
+      data: { limit: number; used: number; remaining: number; resetAt: string };
+    };
+    expect(status.data).toMatchObject({ limit: 50, used: 50, remaining: 0 });
+    expect(new Date(status.data.resetAt).getUTCHours()).toBe(0);
+    const otherStatus = await fetch(`${baseUrl}/internal/v1/usage/admissions/daily-status`, {
+      headers: signedHeaders({
+        tenantId: dailyTenant,
+        userId: otherUser,
+        correlationId: 'other-status',
+      }),
+    });
+    expect(((await otherStatus.json()) as { data: { used: number } }).data.used).toBe(0);
+    pool.now = () => new Date(Date.now() + 86_400_000);
+    try {
+      const nextDay = await fetch(`${baseUrl}/internal/v1/usage/admissions/daily-status`, {
+        headers: signedHeaders({
+          tenantId: dailyTenant,
+          userId: owner,
+          correlationId: 'next-day-status',
+        }),
+      });
+      expect(
+        ((await nextDay.json()) as { data: { used: number; remaining: number } }).data,
+      ).toMatchObject({ used: 0, remaining: 50 });
+    } finally {
+      pool.now = () => new Date();
+    }
   });
 });

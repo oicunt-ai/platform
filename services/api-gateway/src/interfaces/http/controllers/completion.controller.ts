@@ -7,6 +7,11 @@ import type {
 import type { UsageAdmissionPort } from '../../../application/ports/usage-admission.port.js';
 import { type GatewayRequestContext, handleHttpError, parseJsonBody } from '../middleware.js';
 import { normalizePublicAiError } from '../public-ai-error.js';
+import {
+  ForbiddenError,
+  ServiceUnavailableError,
+  hasScopeOrPermission,
+} from '../../../domain/index.js';
 
 export class CompletionController {
   constructor(
@@ -14,6 +19,42 @@ export class CompletionController {
     private readonly forwardCompletionUseCase: ForwardCompletionUseCase,
     private readonly admission?: UsageAdmissionPort,
   ) {}
+
+  async handleDailyStatus(
+    req: IncomingMessage,
+    res: ServerResponse,
+    context: GatewayRequestContext,
+  ): Promise<void> {
+    try {
+      const authHeader = req.headers['authorization'];
+      const auth = await this.authenticateUseCase.execute({
+        authHeader: typeof authHeader === 'string' ? authHeader : undefined,
+      });
+      if (!auth.ok) {
+        handleHttpError(res, auth.error, context);
+        return;
+      }
+      if (!hasScopeOrPermission(auth.value, 'ai:use'))
+        throw new ForbiddenError('Access to AI usage is not permitted');
+      if (!this.admission?.dailyStatus)
+        throw new ServiceUnavailableError('Usage status is unavailable');
+      const data = await this.admission.dailyStatus({
+        tenantId: auth.value.tenantId,
+        userId: auth.value.userId,
+        requestId: context.requestId,
+        correlationId: context.correlationId,
+      });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Request-ID': context.requestId,
+        'X-Correlation-ID': context.correlationId,
+      });
+      res.end(JSON.stringify({ success: true, data }));
+    } catch (error) {
+      handleHttpError(res, error, context);
+    }
+  }
 
   async handleCompletion(
     req: IncomingMessage,

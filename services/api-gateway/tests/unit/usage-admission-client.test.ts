@@ -67,6 +67,44 @@ describe('HttpUsageAdmissionClient - Unit Tests', () => {
     );
   });
 
+  it('preserves the daily denial code and fetches authenticated usage status', async () => {
+    const calls: Array<{ url: string; method: string; authorization: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { method: string; headers: Record<string, string> }) => {
+        calls.push({ url, method: init.method, authorization: init.headers.Authorization ?? '' });
+        if (init.method === 'GET')
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                limit: 50,
+                used: 12,
+                remaining: 38,
+                resetAt: '2026-12-03T00:00:00.000Z',
+              },
+            }),
+          };
+        return { ok: false, status: 429, json: async () => ({ error: { code: 'DAILY_LIMITED' } }) };
+      }),
+    );
+    const client = new HttpUsageAdmissionClient('http://usage.test', 'test-secret');
+    const denial = await client
+      .acquire({ ...baseInput, stream: false })
+      .catch((error: unknown) => error);
+    expect(denial).toBeInstanceOf(RateLimitedError);
+    expect((denial as RateLimitedError).code).toBe('DAILY_LIMITED');
+    await expect(client.dailyStatus(baseInput)).resolves.toEqual({
+      limit: 50,
+      used: 12,
+      remaining: 38,
+      resetAt: '2026-12-03T00:00:00.000Z',
+    });
+    expect(calls[1]?.url).toBe('http://usage.test/internal/v1/usage/admissions/daily-status');
+    expect(calls[1]?.method).toBe('GET');
+    expect(calls[1]?.authorization).toMatch(/^Bearer /);
+  });
+
   it('1. maps connection refusal to BadGatewayError without leaking transport details', async () => {
     vi.stubGlobal(
       'fetch',

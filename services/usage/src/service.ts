@@ -165,6 +165,7 @@ export class UsageService {
       reversalsController: this.reversalsController,
       admissionController: this.dbPool
         ? new AdmissionController(this.dbPool, {
+            freeDailyRequests: this.config.freeDailyRequests,
             tenantRequestsPerMinute: this.config.tenantRequestsPerMinute,
             userRequestsPerMinute: this.config.userRequestsPerMinute,
             tenantConcurrentStreams: this.config.tenantConcurrentStreams,
@@ -174,6 +175,7 @@ export class UsageService {
       dbPool: this.dbPool,
       queueConsumer: this.queueConsumer,
       internalToken: this.config.internalToken,
+      freeProvisionSecret: this.config.freeProvisionSecret,
       logger: this.logger,
     });
 

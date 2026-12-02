@@ -42,6 +42,17 @@ export function isValidBrokerUrl(value: string | undefined): boolean {
  */
 export function validateStartupConfig(config: UsageConfig): string[] {
   const missing: string[] = [];
+  if (
+    !Number.isSafeInteger(config.freeDailyRequests) ||
+    config.freeDailyRequests < 1 ||
+    config.freeDailyRequests > 10000
+  )
+    missing.push('USAGE_FREE_DAILY_REQUESTS (integer 1-10000)');
+  if (
+    config.freeDailyRequests > 0 &&
+    (!config.freeProvisionSecret || config.freeProvisionSecret.length < 32)
+  )
+    missing.push('USAGE_FREE_PROVISION_SECRET');
 
   // Internal authentication must exist; an empty or blank token is treated
   // exactly like a missing one (no fail-open, no hardcoded default).
