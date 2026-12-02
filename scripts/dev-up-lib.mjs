@@ -271,6 +271,20 @@ export function buildChildEnv(spec, ctx) {
   if (env['JWT_AUDIENCE'] !== undefined) {
     overlay['JWT_AUDIENCE'] = env['JWT_AUDIENCE'];
   }
+  // The launcher reads .env itself; the Gateway child does not. Pass the
+  // selected authentication profile and its exact Identity contract through.
+  for (const name of [
+    'GATEWAY_AUTH_PROFILE',
+    'GATEWAY_IDENTITY_ALLOW_LOOPBACK_HTTP',
+    'GATEWAY_IDENTITY_ISSUER',
+    'GATEWAY_IDENTITY_JWKS_URI',
+    'GATEWAY_IDENTITY_RESOURCE',
+    'GATEWAY_IDENTITY_USERINFO_AUDIENCE',
+    'GATEWAY_IDENTITY_BILLY_CLIENT_ID',
+    'GATEWAY_IDENTITY_DENIED_KIDS',
+  ]) {
+    if (env[name] !== undefined) overlay[name] = env[name];
+  }
   // Usage admission contract (Gateway only): forward explicitly configured
   // admission settings so the child honors the merged launcher environment
   // (.env file with process-environment precedence). Presence-only: absent
@@ -390,6 +404,10 @@ function describeError(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+export function childHasExited(child) {
+  return child.exitCode != null || child.signalCode != null;
+}
+
 /**
  * Start every service in order with readiness gating. Throws after
  * cleaning up already-started children. Dependencies are injected so
@@ -423,7 +441,7 @@ export async function startAll(deps, ctx) {
       await fail(`dev-up: failed to spawn ${spec.name}: ${describeError(error)}`);
     }
     started.push({ spec, child });
-    const alive = () => child.exitCode === null || child.exitCode === undefined;
+    const alive = () => !childHasExited(child);
     const healthy = await waitFor({
       check: async () => {
         const status = await deps.probe(healthUrl(spec.port));
@@ -469,20 +487,29 @@ export async function startAll(deps, ctx) {
  * Stop started services in reverse dependency order with a bounded
  * graceful wait; force-kill stragglers and report them. Never touches
  * processes it did not start.
+ *
+ * On Windows a console Ctrl+C/Ctrl+Break is delivered to every process
+ * sharing the console, so an attached child begins its own shutdown before
+ * this function runs. `waitForSelfExit` lets that shutdown finish instead of
+ * replacing it with an immediate TerminateProcess; only a child that ignores
+ * the console event for the whole grace period is force-killed.
  */
 export async function shutdownAll(records, deps) {
   const graceMs = deps.graceMs ?? 10000;
+  const waitForSelfExit = deps.waitForSelfExit === true;
   for (const { spec, child } of shutdownOrder(records)) {
-    if (child.exitCode !== null && child.exitCode !== undefined) {
+    if (childHasExited(child)) {
       continue;
     }
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      continue;
+    if (!waitForSelfExit) {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        continue;
+      }
     }
     const stopped = await waitFor({
-      check: async () => (child.exitCode === null || child.exitCode === undefined ? null : true),
+      check: async () => (childHasExited(child) ? true : null),
       sleep: deps.sleep,
       timeoutMs: graceMs,
       intervalMs: 250,

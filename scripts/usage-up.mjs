@@ -273,7 +273,7 @@ export async function startUsage(deps, ctx) {
   attach(child.stdout);
   attach(child.stderr);
 
-  const alive = () => child.exitCode === null || child.exitCode === undefined;
+  const alive = () => child.exitCode == null && child.signalCode == null;
   const base = `http://${USAGE_HOST}:${USAGE_PORT}`;
 
   const healthy = await waitFor({
@@ -316,10 +316,14 @@ export async function startUsage(deps, ctx) {
  * Graceful shutdown for the single Usage child. The first request waits out
  * the grace period (SIGTERM, then SIGKILL for stragglers); a repeated
  * request while stopping force-kills immediately. Idempotent.
+ *
+ * On Windows the child shares the console, so Ctrl+C/Ctrl+Break already
+ * started its own shutdown. `waitForSelfExit` lets that finish instead of
+ * replacing it with an immediate TerminateProcess.
  */
 export function superviseUsage(record, deps) {
   let stopping = false;
-  const stop = async (force = false) => {
+  const stop = async (force = false, signal = 'SIGINT') => {
     if (stopping) {
       // A repeated Ctrl+C while stopping force-kills immediately.
       if (force) {
@@ -335,14 +339,18 @@ export function superviseUsage(record, deps) {
     stopping = true;
     const child = record.child;
     deps.log(`[${LAUNCHER}] stopping usage (press Ctrl+C again to force)`);
-    if (child.exitCode === null || child.exitCode === undefined) {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // Already gone; fall through to the report.
+    if (child.exitCode == null && child.signalCode == null) {
+      const waitForSelfExit =
+        deps.waitForSelfExit === true && !force && signal !== 'SIGTERM';
+      if (!waitForSelfExit) {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Already gone; fall through to the report.
+        }
       }
       const stopped = await waitFor({
-        check: async () => (child.exitCode === null || child.exitCode === undefined ? null : true),
+        check: async () => (child.exitCode != null || child.signalCode != null ? true : null),
         sleep: deps.sleep,
         timeoutMs: force ? 0 : (deps.graceMs ?? 10000),
         intervalMs: 250,
@@ -402,7 +410,9 @@ function spawnUsageChild(entry, env) {
     cwd: dirname(entry),
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
+    // Stay attached to the console on every platform. On Windows a detached
+    // (or hidden/no-console) child does not receive Ctrl+C and survives its
+    // launcher, leaving an orphan that still owns port 8090.
   });
 }
 
@@ -448,6 +458,7 @@ async function main() {
     sleep: (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
     log: (line) => console.log(line),
     graceMs: 10000,
+    waitForSelfExit: process.platform === 'win32',
     onExit: (code) => process.exit(code),
   });
 
@@ -457,11 +468,12 @@ async function main() {
   });
 
   let signals = 0;
-  const onSignal = () => {
+  const onSignal = (signal) => {
     signals += 1;
-    void supervisor.stop(signals > 1);
+    void supervisor.stop(signals > 1, signal);
   };
   process.on('SIGINT', onSignal);
+  process.on('SIGBREAK', onSignal);
   process.on('SIGTERM', onSignal);
 
   console.log(`[${LAUNCHER}] press Ctrl+C to stop`);

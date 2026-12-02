@@ -195,6 +195,10 @@ async function main() {
       cwd: join(REPO_ROOT, spec.packageDir),
       env: { ...process.env, ...childEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Stay attached to the console on every platform. On Windows a detached
+      // (or hidden/no-console) child does not receive Ctrl+C and survives its
+      // launcher, which leaves an orphan holding port 3000; attached children
+      // receive the console event and run their own graceful shutdown.
     });
     child.stdout.on('data', (chunk) => emit(spec.name, chunk));
     child.stderr.on('data', (chunk) => emit(spec.name, chunk));
@@ -235,6 +239,10 @@ async function main() {
       sleep,
       log: (line) => console.log(line),
       graceMs: SHUTDOWN_GRACE_MS,
+      // The child shares the console, so Ctrl+C/Ctrl+Break already started
+      // its shutdown. Let it finish before considering a force-kill.
+      waitForSelfExit:
+        process.platform === 'win32' && (signal === 'SIGINT' || signal === 'SIGBREAK'),
     });
     console.log('[dev-up] stopped');
     process.exit(exitCode);
@@ -247,6 +255,7 @@ async function main() {
     void shutdown('failure', 1);
   });
   process.on('SIGINT', () => void shutdown('SIGINT', 0));
+  process.on('SIGBREAK', () => void shutdown('SIGBREAK', 0));
   process.on('SIGTERM', () => void shutdown('SIGTERM', 0));
 
   console.log('[dev-up] gateway ready; press Ctrl+C to stop');

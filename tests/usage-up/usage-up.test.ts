@@ -467,6 +467,50 @@ describe('shutdown', () => {
     expect(supervisor.isStopping()).toBe(true);
   });
 
+  it('lets a console-signalled Usage child finish before force-killing on Windows', async () => {
+    const clock = fakeClock();
+    const logs: string[] = [];
+    const child = mockChild(8002, false);
+    let sleeps = 0;
+    await superviseUsage(
+      { spec, child },
+      {
+        sleep: async (ms: number) => {
+          await clock.sleep(ms);
+          sleeps += 1;
+          if (sleeps === 1) {
+            // The attached child received Ctrl+C and exits on its own.
+            child.die(0);
+          }
+        },
+        log: (line: string) => logs.push(line),
+        now: clock.now,
+        graceMs: 5000,
+        waitForSelfExit: true,
+      },
+    ).stop();
+    expect(child.killed).toEqual([]);
+    expect(logs.join('\n')).toContain('usage stopped');
+    expect(logs.join('\n')).not.toContain('SIGKILL');
+  });
+
+  it('recognizes a Usage child that exited by signal', async () => {
+    const child = mockChild(8001, false);
+    child.kill = (signal: string) => {
+      child.killed.push(signal);
+      child.signalCode = signal;
+      return true;
+    };
+    const logs: string[] = [];
+    await superviseUsage({ spec, child }, {
+      sleep: fakeClock().sleep,
+      log: (line: string) => logs.push(line),
+      graceMs: 1000,
+    }).stop();
+    expect(child.killed).toEqual(['SIGTERM']);
+    expect(logs.join('\n')).toContain('usage stopped');
+  });
+
   it('force-kills stragglers after the grace period', async () => {
     const clock = fakeClock();
     const logs: string[] = [];

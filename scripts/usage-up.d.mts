@@ -75,11 +75,12 @@ export interface SuperviseUsageDeps {
   readonly log: (line: string) => void;
   readonly now?: (() => number) | undefined;
   readonly graceMs?: number | undefined;
+  readonly waitForSelfExit?: boolean | undefined;
   readonly onExit?: ((code: number) => void) | undefined;
 }
 
 export interface UsageSupervisor {
-  stop(force?: boolean): Promise<void>;
+  stop(force?: boolean, signal?: string): Promise<void>;
   isStopping(): boolean;
 }
 

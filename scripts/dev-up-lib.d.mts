@@ -10,10 +10,13 @@ export interface ServiceSpec {
 export interface ChildRef {
   readonly pid?: number | undefined;
   exitCode: number | null | undefined;
+  signalCode?: string | null | undefined;
   kill(signal: string): boolean;
   on?(event: string, listener: (...args: unknown[]) => void): void;
   off?(event: string, listener: (...args: unknown[]) => void): void;
 }
+
+export function childHasExited(child: ChildRef): boolean;
 
 export interface StartedService {
   readonly spec: ServiceSpec;
@@ -53,6 +56,7 @@ export interface ShutdownDeps {
   readonly log: LogFn;
   readonly now?: NowFn | undefined;
   readonly graceMs?: number | undefined;
+  readonly waitForSelfExit?: boolean | undefined;
 }
 
 export interface WaitOptions<T> {

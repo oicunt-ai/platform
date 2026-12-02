@@ -242,6 +242,27 @@ describe('environment handling', () => {
     expect(childEnv['INTERNAL_SERVICE_TOKEN']).toBe('file-token');
   });
 
+  it('forwards the file-configured Identity profile to the Gateway child', () => {
+    const names = {
+      GATEWAY_AUTH_PROFILE: 'identity',
+      GATEWAY_IDENTITY_ALLOW_LOOPBACK_HTTP: 'true',
+      GATEWAY_IDENTITY_ISSUER: 'http://127.0.0.1:8091/api/auth',
+      GATEWAY_IDENTITY_JWKS_URI: 'http://127.0.0.1:8091/api/auth/jwks',
+      GATEWAY_IDENTITY_RESOURCE: 'http://127.0.0.1:3000',
+      GATEWAY_IDENTITY_USERINFO_AUDIENCE: 'http://127.0.0.1:8091/api/auth/oauth2/userinfo',
+      GATEWAY_IDENTITY_BILLY_CLIENT_ID: 'billy-test-client',
+      GATEWAY_IDENTITY_DENIED_KIDS: '',
+    };
+    const spec = DEV_SERVICES[0];
+    if (!spec) throw new Error('table incomplete');
+    const childEnv = buildChildEnv(spec, {
+      env: mergeEnv({ ...BASE_ENV, ...names }, {}),
+      tokens: TOKENS,
+      orchestratorUrl: ORCHESTRATOR_DEV_URL,
+    });
+    for (const [name, value] of Object.entries(names)) expect(childEnv[name]).toBe(value);
+  });
+
   it('keeps documented process-over-file precedence', () => {
     expect(mergeEnv({ A: 'file', B: 'file' }, { B: 'process', C: 'process' })).toEqual({
       A: 'file',
@@ -481,6 +502,49 @@ describe('shutdown', () => {
     expect(child.killed).toEqual(['SIGTERM']);
     expect(logs.join('\n')).toContain('api-gateway stopped');
     expect(logs.join('\n')).not.toContain('SIGKILL');
+  });
+
+  it('lets a console-signalled child finish before force-killing on Windows', async () => {
+    const clock = fakeClock();
+    const logs: string[] = [];
+    const child = mockChild(8002, false);
+    let sleeps = 0;
+    await shutdownAll(
+      [{ spec: { name: 'api-gateway', packageDir: 's', entry: 'e', port: 3000 }, child }],
+      {
+        sleep: async (ms: number) => {
+          await clock.sleep(ms);
+          sleeps += 1;
+          if (sleeps === 1) {
+            // The attached child received Ctrl+C and exits on its own.
+            child.die(0);
+          }
+        },
+        log: (line: string) => logs.push(line),
+        now: clock.now,
+        graceMs: 5000,
+        waitForSelfExit: true,
+      },
+    );
+    expect(child.killed).toEqual([]);
+    expect(logs.join('\n')).toContain('api-gateway stopped');
+    expect(logs.join('\n')).not.toContain('SIGKILL');
+  });
+
+  it('recognizes signal-terminated children without a stale SIGKILL', async () => {
+    const child = mockChild(8001, false);
+    child.kill = (signal: string) => {
+      child.killed.push(signal);
+      child.signalCode = signal;
+      return true;
+    };
+    const logs: string[] = [];
+    await shutdownAll(
+      [{ spec: { name: 'api-gateway', packageDir: 's', entry: 'e', port: 3000 }, child }],
+      { sleep: fakeClock().sleep, log: (line: string) => logs.push(line), graceMs: 1000 },
+    );
+    expect(child.killed).toEqual(['SIGTERM']);
+    expect(logs.join('\n')).toContain('api-gateway stopped');
   });
 
   it('force-kills and reports stragglers after the grace period', async () => {
