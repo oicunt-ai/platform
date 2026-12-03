@@ -233,6 +233,21 @@ export class ResourcesController {
     ) {
       result['finishReason'] = metadata['finishReason'];
     }
+    const usage = this.asObject(metadata['usage']);
+    if (
+      usage['usageSource'] === 'provider' &&
+      ['promptTokens', 'completionTokens', 'totalTokens'].every(
+        (key) =>
+          typeof usage[key] === 'number' && Number.isSafeInteger(usage[key]) && usage[key] >= 0,
+      )
+    ) {
+      result['usage'] = {
+        promptTokens: usage['promptTokens'],
+        completionTokens: usage['completionTokens'],
+        totalTokens: usage['totalTokens'],
+        usageSource: 'provider',
+      };
+    }
     return result;
   }
 

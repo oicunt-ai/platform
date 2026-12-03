@@ -90,6 +90,17 @@ export interface PublicConversationMessage {
   readonly role: PublicChatRole;
   readonly content: string | readonly Record<string, unknown>[];
   readonly createdAt: string;
+  readonly metadata?: {
+    readonly model?: string;
+    readonly completionId?: string;
+    readonly finishReason?: string;
+    readonly usage?: {
+      readonly promptTokens: number;
+      readonly completionTokens: number;
+      readonly totalTokens: number;
+      readonly usageSource: 'provider';
+    };
+  };
 }
 
 export type PublicStreamEvent =
@@ -102,6 +113,7 @@ export type PublicStreamEvent =
           readonly promptTokens: number;
           readonly completionTokens: number;
           readonly totalTokens: number;
+          readonly usageSource?: 'provider' | 'unknown' | undefined;
         };
       };
     }

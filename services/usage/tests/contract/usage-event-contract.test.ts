@@ -164,10 +164,9 @@ describe('UsageEvent contract fixtures (consumer side)', () => {
       endTime: '2026-06-01T23:59:59.999Z',
     });
     expect(summary.eventCount).toBe(acceptCases.length - 1);
-    // Token totals for tnt_contract: 30 + 9 + 0 + 10 + 2 + 4 + 5 = 60
-    // across the seven token-bearing cases; the unknown-usage case
-    // contributes no tokens.
-    expect(summary.totals['tokens.total']).toBe(60);
+    // Token totals for tnt_contract: 30 + 0 + 10 + 2 + 4 + 5 = 51.
+    // The unknown-usage success contributes one request, with no token fields.
+    expect(summary.totals['tokens.total']).toBe(51);
     expect(summary.totals['units.requests']).toBe(acceptCases.length - 1);
     // The live-parity tenant is accounted separately with its own identity.
     const parity = await repo.querySummary({

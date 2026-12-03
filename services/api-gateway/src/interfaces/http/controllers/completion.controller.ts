@@ -224,8 +224,14 @@ export class CompletionController {
             if (
               typeof record['finishReason'] !== 'string' ||
               !['promptTokens', 'completionTokens', 'totalTokens'].every(
-                (key) => typeof usage[key] === 'number' && Number.isFinite(usage[key]),
-              )
+                (key) =>
+                  typeof usage[key] === 'number' &&
+                  Number.isSafeInteger(usage[key]) &&
+                  usage[key] >= 0,
+              ) ||
+              (usage['usageSource'] !== undefined &&
+                usage['usageSource'] !== 'provider' &&
+                usage['usageSource'] !== 'unknown')
             )
               throw new Error('Invalid finish event payload');
             // Project only the public contract fields. Provider-specific
@@ -237,6 +243,7 @@ export class CompletionController {
                 promptTokens: usage['promptTokens'],
                 completionTokens: usage['completionTokens'],
                 totalTokens: usage['totalTokens'],
+                usageSource: usage['usageSource'] === 'provider' ? 'provider' : 'unknown',
               },
             };
           }

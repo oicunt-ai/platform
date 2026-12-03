@@ -215,7 +215,7 @@ describe('API Gateway - AI Completions Ingress Integration Tests', () => {
           });
           res.write('event: token\ndata: {"delta":"Hello"}\n\n');
           res.write(
-            'event: finish\ndata: {"finishReason":"stop","usage":{"promptTokens":10,"completionTokens":2,"totalTokens":12,"reasoningTokens":4,"cachedTokens":1}}\n\n',
+            'event: finish\ndata: {"finishReason":"stop","usage":{"promptTokens":10,"completionTokens":2,"totalTokens":12,"usageSource":"provider","reasoningTokens":4,"cachedTokens":1}}\n\n',
           );
           res.end();
           return;
@@ -473,7 +473,7 @@ describe('API Gateway - AI Completions Ingress Integration Tests', () => {
     expect(res.rawText).not.toContain('reasoningTokens');
     expect(res.rawText).not.toContain('cachedTokens');
     expect(res.rawText).toContain(
-      'data: {"finishReason":"stop","usage":{"promptTokens":10,"completionTokens":2,"totalTokens":12}}',
+      'data: {"finishReason":"stop","usage":{"promptTokens":10,"completionTokens":2,"totalTokens":12,"usageSource":"provider"}}',
     );
     orchestratorMode = 'unary';
   });

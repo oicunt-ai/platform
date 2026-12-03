@@ -147,7 +147,12 @@ describe('API Gateway - Conversation Management Integration Tests', () => {
                     providerModel: 'private-model-name',
                     apiKey: 'private-credential',
                     reasoning: 'hidden reasoning',
-                    usage: { promptTokens: 1 },
+                    usage: {
+                      promptTokens: 0,
+                      completionTokens: 0,
+                      totalTokens: 0,
+                      usageSource: 'provider',
+                    },
                     latencyMs: 15,
                     requestId: 'internal-request-id',
                     tenantId: 'other-tenant',
@@ -330,6 +335,7 @@ describe('API Gateway - Conversation Management Integration Tests', () => {
       completionId: 'completion_1',
       model: 'oicunt.model.catalog-alpha',
       finishReason: 'stop',
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, usageSource: 'provider' },
     });
     expect(messages[0]?.['name']).toBeNull();
     expect(messages[0]?.['tokenEstimate']).toBe(1);

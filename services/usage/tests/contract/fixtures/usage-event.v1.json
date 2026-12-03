@@ -52,9 +52,6 @@
         "operation": "model.completion",
         "resourceId": "oicunt.model.catalog-alpha",
         "measurements": {
-          "tokens.input": 4,
-          "tokens.output": 5,
-          "tokens.total": 9,
           "units.requests": 1
         },
         "dimensions": {
