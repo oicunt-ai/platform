@@ -206,7 +206,7 @@ function authOptions(
         allowDynamicClientRegistration: false,
         allowUnauthenticatedClientRegistration: false,
         generateClientId: () => config.clientId,
-        codeExpiresIn: 300,
+        codeExpiresIn: 60,
         accessTokenExpiresIn: config.tokenSeconds,
         idTokenExpiresIn: 600,
         enforcePerClientResources: true,
