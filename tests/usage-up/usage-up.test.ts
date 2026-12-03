@@ -502,11 +502,14 @@ describe('shutdown', () => {
       return true;
     };
     const logs: string[] = [];
-    await superviseUsage({ spec, child }, {
-      sleep: fakeClock().sleep,
-      log: (line: string) => logs.push(line),
-      graceMs: 1000,
-    }).stop();
+    await superviseUsage(
+      { spec, child },
+      {
+        sleep: fakeClock().sleep,
+        log: (line: string) => logs.push(line),
+        graceMs: 1000,
+      },
+    ).stop();
     expect(child.killed).toEqual(['SIGTERM']);
     expect(logs.join('\n')).toContain('usage stopped');
   });

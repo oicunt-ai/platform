@@ -340,8 +340,7 @@ export function superviseUsage(record, deps) {
     const child = record.child;
     deps.log(`[${LAUNCHER}] stopping usage (press Ctrl+C again to force)`);
     if (child.exitCode == null && child.signalCode == null) {
-      const waitForSelfExit =
-        deps.waitForSelfExit === true && !force && signal !== 'SIGTERM';
+      const waitForSelfExit = deps.waitForSelfExit === true && !force && signal !== 'SIGTERM';
       if (!waitForSelfExit) {
         try {
           child.kill('SIGTERM');
