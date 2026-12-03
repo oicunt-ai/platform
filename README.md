@@ -1,142 +1,38 @@
 # OICUNT Platform
 
-[![CI](https://github.com/oicunt-ai/platform/actions/workflows/ci.yml/badge.svg)](https://github.com/oicunt-ai/platform/actions/workflows/ci.yml)
-[![Node.js LTS](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](https://nodejs.org/)
-[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D9.0.0-orange.svg)](https://pnpm.io/)
-[![TypeScript](https://img.shields.io/badge/typescript-strict-blue.svg)](https://www.typescriptlang.org/)
+OICUNT Platform supplies identity, the public API boundary, and usage control for BILLY. It is a locally demonstrated application and has not been publicly deployed.
 
-The core monorepo for the **OICUNT** company platform. Engineered as a long-term production foundation utilizing strict package boundaries, type safety, modular infrastructure, and contract-driven architecture.
+## Runtime architecture
 
----
+| Service     | Responsibility                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identity    | Account registration, email verification, password recovery, OAuth 2.0/OIDC, PKCE, sessions, tenant provisioning and token issuance              |
+| API Gateway | Validates user access tokens, enforces tenant context, exposes the public chat and catalog APIs, and forwards authorized requests to AI Platform |
+| Usage       | Enforces daily admission and concurrent stream leases, consumes metering events, and maintains the authoritative usage ledger                    |
 
-## 🏛️ Architecture Overview
+BILLY calls the Gateway through its server-side BFF. The Gateway calls AI Platform using signed internal service tokens. PostgreSQL stores identity and usage records. RabbitMQ carries durable completion usage events from AI Platform's Model Gateway outbox to Usage. Request admission occurs before inference; completed requests are attributed to the authenticated tenant and user.
 
-The platform uses a pnpm workspaces monorepo topology:
+Identity and Usage have separate database schemas and migration commands. Neither application startup nor the root launcher runs database migrations. Local services bind to loopback addresses. API details are in [architecture](docs/architecture.md), [identity](docs/identity-service.md), and the [usage contract](docs/contracts/usage.md).
 
-```
-platform/
-├── .github/                 # CI/CD workflows (GitHub Actions)
-├── docs/                    # Architecture, design decisions, and dev guides
-│   ├── architecture.md      # Platform architecture & principles
-│   ├── contracts/           # Cross-service architectural contracts
-│   │   └── first-vertical-slice.md # First AI vertical slice specification
-│   ├── development.md       # Local environment & script reference
-│   └── contributing.md      # Branching, commits, and PR standards
-├── infrastructure/          # Cloud infrastructure and deployment configurations
-│   ├── docker/              # Multi-stage Docker definitions
-│   ├── helm/                # Kubernetes Helm charts
-│   ├── kubernetes/          # Raw declarative K8s manifests & overlays
-│   └── terraform/           # Terraform modules & environment state
-├── packages/                # Shared foundational libraries
-│   ├── config/              # Centralized environment schema & validation
-│   ├── contracts/           # API response envelopes, HTTP status, Result types
-│   ├── events/              # Domain event envelopes & event bus contracts
-│   ├── logging/             # Structured logging interfaces & standard levels
-│   └── observability/       # Distributed tracing & metrics recorder interfaces
-├── services/                # Backend microservices: api-gateway, usage
-├── tests/                   # Monorepo-level integration & foundation tests
-└── scripts/                 # Platform automation scripts
-```
+## Security boundaries
 
-For in-depth architectural details, see [Architecture Documentation](docs/architecture.md).
+Identity issues signed tokens. Gateway verifies issuer, audience, signature and claims against Identity JWKS. Internal requests use separately scoped signed service tokens. The Gateway derives tenant and user identity from verified credentials. Usage enforces admission and ledger deduplication; client-supplied tenant identifiers are not authoritative. The application has validation, rate limiting and safe error responses. Local readiness is evidence of dependency health, not a public production security assessment.
 
----
+## Local development
 
-## 📦 Shared Packages
+Place this repository beside ai-platform and billy in one OICUNT directory. Install Node.js and pnpm, Docker Desktop, and the dependencies documented in [development](docs/development.md). Configure the ignored .env file from .env.example. Do not commit credentials.
 
-| Package                                           | Purpose                                                                                   |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [`@oicunt/config`](packages/config)               | Environment resolution, service baseline config, and validation contracts                 |
-| [`@oicunt/contracts`](packages/contracts)         | Standard API envelopes, pagination meta, HTTP status codes, and `Result<T, E>` monad      |
-| [`@oicunt/events`](packages/events)               | Domain event envelopes, distributed metadata stamping, and publisher/subscriber contracts |
-| [`@oicunt/logging`](packages/logging)             | Structured logger interfaces, severity ordering, and test memory logger                   |
-| [`@oicunt/observability`](packages/observability) | Distributed tracing (`Tracer`, `Span`) and metric collection (`MetricsRecorder`)          |
-
----
-
-## 🛠️ Tech Stack
-
-- **Runtime**: Node.js LTS (`>= 20.0.0`)
-- **Language**: TypeScript (`5.7+`) with strict type checking and project references
-- **Package Manager**: pnpm workspaces
-- **Code Quality**: ESLint 9 (flat config) + Prettier
-- **Test Runner**: Vitest
-- **Continuous Integration**: GitHub Actions
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- Node.js LTS (`>= 20.0.0`)
-- pnpm (`>= 9.0.0`)
-
-### Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/oicunt-ai/platform.git
-cd platform
-
-# Install dependencies across all workspaces
-pnpm install
-```
-
-### Verification & Validation
-
-Run all verification checks in a single command:
-
-```bash
-pnpm verify
-```
-
-Or run individual tasks:
-
-```bash
-# Type check all packages
-pnpm type-check
-
-# Compile packages to dist
+```powershell
+pnpm install --frozen-lockfile
 pnpm build
-
-# Run ESLint across workspace
+pnpm type-check
 pnpm lint
-
-# Check formatting
-pnpm format:check
-
-# Format files
-pnpm format
-
-# Execute test suite
 pnpm test
+pnpm format:check
 ```
 
----
+The launcher source is tracked at `billy/scripts/oicunt-dev.ps1`; copy it into the parent OICUNT directory before use. It starts the full local stack in dependency order and reuses PostgreSQL and RabbitMQ containers and their volumes. See the sibling BILLY [local startup guide](../../billy/docs/local-startup.md) for the exact Windows commands, environment configuration and explicit migration steps. Model registration is performed through AI Platform's signed Model Registry API, not by editing Platform database records.
 
-## 🔄 CI/CD Pipeline
+## Status
 
-Every pull request and push to `main` executes the automated GitHub Actions CI workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
-
-1. **Dependency Installation**: `pnpm install --frozen-lockfile`
-2. **Format Conformity**: `pnpm format:check`
-3. **Static Analysis**: `pnpm lint`
-4. **Type Soundness**: `pnpm type-check`
-5. **Test Suite**: `pnpm test`
-6. **Package Compilation**: `pnpm build`
-
----
-
-## 📚 Documentation
-
-- [Architecture Overview](docs/architecture.md)
-- [First AI Vertical Slice Contract](docs/contracts/first-vertical-slice.md)
-- [Development Guide](docs/development.md)
-- [Contributing Guidelines](docs/contributing.md)
-
----
-
-## 📄 License
-
-Proprietary and confidential. Copyright &copy; OICUNT. All rights reserved.
+The current source and production build have been checked locally. This repository also contains infrastructure templates and future-facing documentation; their presence does not mean those environments have been deployed. CI runs formatting, linting, type checking, tests and builds on pull requests. See [.github/workflows/ci.yml](.github/workflows/ci.yml).
